@@ -113,6 +113,16 @@ test('a pairing job advances in order, shows its PIN, registers the iPhone and i
   assert.equal(history.state, 'ready');
 });
 
+test('the default pairing name is poki-mcp, not the host name', { timeout: 60000 }, async t => {
+  const { data, call, until, release } = await pairingFixture(t);
+  const idle = data(await call('list_devices'));
+  assert.equal(idle.pairing.host.name, 'poki-mcp');
+  const started = data(await call('pair_device'));
+  assert.equal(started.job.host_name, 'poki-mcp');
+  await release('accept');
+  await until(started.job.job, j => j.terminal);
+});
+
 test('the job keeps its states in order', { timeout: 60000 }, async t => {
   const { data, call, until, release } = await pairingFixture(t);
   const { job } = data(await call('pair_device')).job;

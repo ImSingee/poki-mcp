@@ -6,12 +6,11 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, chmod, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
 import { stateDir as defaultStateDir, pokiNative } from '../config.mjs';
 import { lines } from '../lines.mjs';
 import { registerRemote, remoteDirectory, validHost, validId } from './registry.mjs';
 
-export const defaultHostName = () => hostname() || 'poki-mcp';
+export const defaultHostName = () => 'poki-mcp';
 export const defaultRemotePort = 49152;
 
 export const advertisingInstruction = name => `On the iPhone, open Settings › Privacy & Security › Developer Mode and tap “Pair with ${name}”.`;
