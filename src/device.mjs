@@ -899,7 +899,7 @@ export class Session {
     const devices = await this.describeDevices(args.include_all_simulators);
     // A sole device is the one to name. Several devices, or none, leave the choice to the caller.
     const sole = devices.length === 1 ? { default: devices[0].id, default_note: `The only device listed. Pass device: ${JSON.stringify(devices[0].id)} on every call.` } : {};
-    const pairing = { host: pairingJobs.host(), jobs: pairingJobs.list() };
+    const pairing = { host: pairingJobs.host(this), jobs: pairingJobs.list() };
     return structured({ devices, ...sole, pairing, ...(devices.some(d => d.kind === 'physical') ? {} : { notice: noUsbDevice }), ...(args.include_all_simulators ? { simulator_models: await simulatorModels() } : {}) });
   }
   async dispatchPairing(name, args) {

@@ -189,6 +189,10 @@ async function handle(req, res) {
   if (req.url === '/session/heartbeat') { if (req.method !== 'POST') { res.writeHead(405); res.end(); return; } res.end('{}'); return; }
   if (!sessions.has(session)) sessions.set(session, new Session(coordinator));
   const devices = sessions.get(session);
+  // A stdio shim names its real client on every request; the latest one wins, encoded because it
+  // need not be ASCII. A client connected straight over HTTP is named from its initialize below.
+  const named = req.headers['x-poki-mcp-client-name'];
+  if (typeof named === 'string') try { const name = decodeURIComponent(named); if (name) devices.clientName = name; } catch {}
   devices.peers = () => sessions.values();
   devices.label ??= session;
   // A request still open keeps its session: its client is plainly there.
@@ -220,6 +224,10 @@ async function handle(req, res) {
   try {
     await server.connect(transport);
     await transport.handleRequest(req, res);
+    // A direct HTTP client's initialize passes through this server; the shim's own client
+    // (poki-mcp-bridge) does not count: the shim names its real client in its header instead.
+    const introduced = server.server?.getClientVersion?.()?.name;
+    if (introduced && introduced !== 'poki-mcp-bridge' && devices.clientName === undefined) devices.clientName = introduced;
   } catch (error) {
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
     if (!res.writableEnded) res.end(JSON.stringify({ error: error.message }));

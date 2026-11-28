@@ -11,6 +11,20 @@ import { lines } from '../lines.mjs';
 import { registerRemote, remoteDirectory, validHost, validId } from './registry.mjs';
 
 export const defaultHostName = () => 'poki-mcp';
+// What a client may call this computer, sanitized for the iPhone's "Pair with" row and the pairing
+// record's plist: control and format characters dropped, whitespace collapsed, at most 63 UTF-8
+// bytes on a character boundary (the Bonjour instance-name limit). Nothing usable: no name.
+export const sanitizeClientName = name => {
+  if (typeof name !== 'string') return undefined;
+  const cleaned = name.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/gu, ' ').trim();
+  let bytes = 0, cut = '';
+  for (const ch of cleaned) {
+    const width = Buffer.byteLength(ch, 'utf8');
+    if (bytes + width > 63) break;
+    cut += ch; bytes += width;
+  }
+  return cut.trimEnd() || undefined;
+};
 export const defaultRemotePort = 49152;
 
 export const advertisingInstruction = name => `On the iPhone, open Settings › Privacy & Security › Developer Mode and tap “Pair with ${name}”.`;

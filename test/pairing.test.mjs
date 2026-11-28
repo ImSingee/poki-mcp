@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fixture } from './fixture.mjs';
 import { pairingNative as helper } from './support/pairing-native.mjs';
+import { sanitizeClientName } from '../src/pairing/wireless.mjs';
 
 const paired = { event: 'paired', device: { udid: 'wireless-27', name: 'Wireless iPhone', model: 'iPhone17,1' }, peer: '192.0.2.27' };
 const happyPath = [{ event: 'advertising', port: 53124 }, { event: 'connected', peer: '192.0.2.27' }, { event: 'pin', pin: '482916' }, { await: 'accept' }, paired];
@@ -113,14 +114,60 @@ test('a pairing job advances in order, shows its PIN, registers the iPhone and i
   assert.equal(history.state, 'ready');
 });
 
-test('the default pairing name is poki-mcp, not the host name', { timeout: 60000 }, async t => {
-  const { data, call, until, release } = await pairingFixture(t);
+test('a client name is sanitized for pairing: control characters dropped, whitespace collapsed, 63 UTF-8 bytes on a character boundary', () => {
+  assert.equal(sanitizeClientName('  claude-code  '), 'claude-code');
+  assert.equal(sanitizeClientName('a\u0007b\u007fc'), 'abc');
+  assert.equal(sanitizeClientName('a   b  c'), 'a b c');
+  assert.equal(sanitizeClientName(''), undefined);
+  assert.equal(sanitizeClientName('   '), undefined);
+  assert.equal(sanitizeClientName('\u0001\u0002'), undefined);
+  assert.equal(sanitizeClientName(undefined), undefined);
+  assert.equal(sanitizeClientName(42), undefined);
+  // 40 times a two-byte character: 31 fit in 63 bytes, the 32nd would not, and no character is cut.
+  const cut = sanitizeClientName('é'.repeat(40));
+  assert.equal(cut, 'é'.repeat(31));
+  assert.ok(Buffer.byteLength(cut, 'utf8') <= 63);
+  assert.equal(sanitizeClientName('x'.repeat(70)), 'x'.repeat(63));
+});
+
+test('the default pairing name is the MCP client\'s own name, not the host name', { timeout: 60000 }, async t => {
+  const { f, data, call, until, release } = await pairingFixture(t);
+  // The fixture client introduces itself as fixture-client; the session advertises that name.
   const idle = data(await call('list_devices'));
-  assert.equal(idle.pairing.host.name, 'poki-mcp');
+  assert.equal(idle.pairing.host.name, 'fixture-client');
   const started = data(await call('pair_device'));
-  assert.equal(started.job.host_name, 'poki-mcp');
+  assert.equal(started.job.host_name, 'fixture-client');
   await release('accept');
   await until(started.job.job, j => j.terminal);
+
+  // A session whose client named itself differently would advertise that name instead.
+  const other = await f.connect('', 'claude-code');
+  t.after(() => other.close().catch(() => {}));
+  assert.equal((await other.callTool({ name: 'list_devices', arguments: {} })).structuredContent.pairing.host.name, 'claude-code');
+});
+
+test('pairing-name fallbacks: no usable client name is poki-mcp, a long one is cut, an explicit name wins', { timeout: 60000 }, async t => {
+  const { f, data, call, until, release } = await pairingFixture(t);
+  // A client whose name is only control characters has nothing usable: poki-mcp.
+  const control = await f.connect('', '\u0007\u0001');
+  t.after(() => control.close().catch(() => {}));
+  const idleResult = await control.callTool({ name: 'list_devices', arguments: {} });
+  assert.equal(idleResult.structuredContent.pairing.host.name, 'poki-mcp');
+
+  // A name past 63 UTF-8 bytes is cut on a character boundary: 31 two-byte characters.
+  const long = await f.connect('', 'é'.repeat(40));
+  t.after(() => long.close().catch(() => {}));
+  const startedResult = await long.callTool({ name: 'pair_device', arguments: {} });
+  assert.equal(startedResult.structuredContent.job.host_name, 'é'.repeat(31));
+  const job = startedResult.structuredContent.job.job;
+  await release('accept');
+  await until(job, j => j.terminal, long);
+
+  // An explicit name still wins over the client\'s.
+  const explicit = data(await call('pair_device', { name: 'Poki Lab' }));
+  assert.equal(explicit.job.host_name, 'Poki Lab');
+  await release('accept');
+  await until(explicit.job.job, j => j.terminal);
 });
 
 test('the job keeps its states in order', { timeout: 60000 }, async t => {
