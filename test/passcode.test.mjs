@@ -63,14 +63,17 @@ async function passcodeFixture(t, { remote = {}, env = {} } = {}) {
 }
 
 test('enter_passcode without a saved passcode sends nothing and says how to save one', async t => {
-  const { f, call } = await passcodeFixture(t);
+  const { f, data, call } = await passcodeFixture(t);
+  // The helper is already running for this phone, so any request the call made would be logged.
+  data(await call('list_devices'));
+  const before = (await f.events()).filter(e => e.remote).length;
   const result = await call('enter_passcode', { device: 'wireless-27' });
   assert.equal(result.isError, true);
   const message = result.content[0].text;
   assert.match(message, /No passcode is saved/);
   assert.match(message, /screen panel/);
   const ops = (await f.events()).filter(e => e.remote).map(e => e.remote);
-  assert.ok(!ops.includes('enter_passcode'), 'nothing reached the native helper');
+  assert.deepEqual(ops.slice(before), [], 'nothing reached the phone, not even the read before input');
 });
 
 test('enter_passcode sends the saved passcode to the helper, and no reply or log shows it', async t => {

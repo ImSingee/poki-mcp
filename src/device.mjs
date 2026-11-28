@@ -1,7 +1,7 @@
 import { remoteDevices, nativeRequest, disconnectRemote } from './remote.mjs';
 import { pairingJobs, describe as describeJob, view as jobView } from './pairing/jobs.mjs';
 import { unregisterRemote } from './pairing/registry.mjs';
-import { hasPasscode, removePasscode } from './passcodes.mjs';
+import { hasPasscode, removePasscode, noPasscodeMessage } from './passcodes.mjs';
 import { execute, checkWork, deadline, pause, phase, signal, stopped, stoppingReason, timingCount, timingsSince, work } from './work.mjs';
 import { Coordination, managementTools } from './coordination.mjs';
 import { runBatch } from './batch.mjs';
@@ -603,6 +603,8 @@ export class DeviceContext {
         case 'look': return await cua.look(this, args);
         case 'do': return await cua.act(this, args);
         default: {
+          // Without a saved passcode nothing is sent to the phone at all, not even the read before input.
+          if (name === 'enter_passcode' && !await hasPasscode(this.id)) throw new Error(noPasscodeMessage);
           const verify = args.verify !== false;
           // A batch step that asks for verification (verify: true) is compared even when checksStep would skip it.
           const looks = verify && reportsScreen.has(name) && !this.inBatch, touches = verify && touchesControl.has(name) && (args.verify === true || this.checksStep());

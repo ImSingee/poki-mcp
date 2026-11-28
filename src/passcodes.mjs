@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { stateDir as defaultStateDir } from './config.mjs';
 import { validId } from './pairing/registry.mjs';
 
+export const noPasscodeMessage = 'No passcode is saved for this iPhone, so nothing was entered. Ask the person to save one in the screen panel (show_screen), or to unlock the iPhone themselves.';
+
 export const validPasscode = passcode => typeof passcode === 'string' && /^[ -~]{4,128}$/.test(passcode);
 
 const directory = (stateDir = defaultStateDir) => join(stateDir, 'passcodes');
