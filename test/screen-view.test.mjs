@@ -59,7 +59,7 @@ const hostPage = `<!doctype html><html><head><meta charset="utf-8"><style>body{m
 </script></body></html>`;
 
 // Poki's stream tools over a stand-in phone that sends the sample stream in a loop, 10 frames a second.
-function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = false, garbleHevc = false, rtcOffer, openCodecString, inputDelayMs = 0, onlyFirstKey = false, delayFirstFramesMs = 0, firstPhoneOnly = false, garbleJpegAfterFirst = false, loseReads = 0, devices = [{ id: 'fixture-phone', name: 'Lab iPhone', kind: 'physical', connection: 'RemotePairing' }] } = {}) {
+function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = false, garbleHevc = false, rtcOffer, openCodecString, inputDelayMs = 0, onlyFirstKey = false, delayFirstFramesMs = 0, firstPhoneOnly = false, garbleJpegAfterFirst = false, loseReads = 0, passcodeDelayMs = 0, devices = [{ id: 'fixture-phone', name: 'Lab iPhone', kind: 'physical', connection: 'RemotePairing' }] } = {}) {
   const native = fakeNative();
   // sourceFailing: the phone cannot be reached (Wi-Fi lost), so subscribing again fails.
   let sourceFailing = false;
@@ -79,13 +79,14 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
     seq++;
     subscription.send({ ...frame, seq, data: garbleHevc ? Buffer.alloc(frame.data.length, 0x55) : frame.data });
   }, 100);
-  const passcodeStore = new Set();
+  const passcodeStore = new Set(), streamDevices = new Map();
   const handle = async (name, args) => {
     calls.push({ name, args, at: Date.now() });
     if (name === 'list_devices') return { content: [{ type: 'text', text: '{}' }], structuredContent: { devices: devices.map(d => ({ ...d, passcode_saved: passcodeStore.has(d.id) })) } };
     // Saved in memory here, so no test run writes a passcode to a real state directory.
-    if (name === 'screen_passcode_set') { passcodeStore.add('fixture-phone'); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: true } }; }
-    if (name === 'screen_passcode_clear') { passcodeStore.delete('fixture-phone'); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: false } }; }
+    // The stream names the device, as on the daemon; passcodeDelayMs holds the reply back.
+    if (name === 'screen_passcode_set') { await delay(passcodeDelayMs); passcodeStore.add(streamDevices.get(args.stream)); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: true } }; }
+    if (name === 'screen_passcode_clear') { await delay(passcodeDelayMs); passcodeStore.delete(streamDevices.get(args.stream)); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: false } }; }
     if (name === 'screen_rtc_offer' && rtcOffer) return rtcOffer(args);
     if (name === 'screen_rtc_config' && rtcConfigDelayMs) await delay(rtcConfigDelayMs);
     if (name === 'screen_rtc_config' && rtcConfig) { calls.at(-1).args = args; return { content: [{ type: 'text', text: '{}' }], structuredContent: rtcConfig }; }
@@ -108,6 +109,7 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
         if (lost < loseReads) { lost++; throw new Error('The relay dropped this reply.'); }
       }
       // A codec string the browser cannot configure, to make the first decoder fail at once.
+      if (name === 'screen_open' && result.structuredContent?.stream) { streamDevices.set(result.structuredContent.stream, args.device); result.structuredContent.passcode_saved = passcodeStore.has(args.device); }
       if (name === 'screen_open' && openCodecString && result.structuredContent?.codec === 'hevc') result.structuredContent.codec_string = openCodecString;
       // Through the bridge, as JSON: a Buffer would not survive.
       return JSON.parse(JSON.stringify(result));
@@ -871,5 +873,33 @@ test('the passcode control saves and removes through the app-only tools, and nev
   await until(() => h.poki.calls.some(c => c.name === 'screen_passcode_clear'));
   await until(() => h.view.locator('#passcode').isVisible());
   assert.equal(await h.view.locator('#passcode-saved').isVisible(), false);
+  assert.deepEqual(h.errors, []);
+});
+
+test('a passcode saved while the person switches iPhones is saved for, and shown on, the iPhone it was typed for', { skip, timeout: 60000 }, async t => {
+  const devices = [{ id: 'phone-a', name: 'Phone A', kind: 'physical', connection: 'RemotePairing' }, { id: 'phone-b', name: 'Phone B', kind: 'physical', connection: 'RemotePairing' }];
+  const h = await open(t, { settings: { rtc: false, codecs: ['jpeg'] }, backendOptions: { devices, passcodeDelayMs: 1500 } });
+  await h.mount({ content: [{ type: 'text', text: 'shown' }], structuredContent: { device: 'phone-a' } });
+  await until(() => h.view.locator('#passcode').isVisible());
+  await until(async () => (await h.screen())?.stream);
+  const streamA = (await h.screen()).stream;
+  await h.view.locator('#passcode').fill('1357');
+  await h.view.locator('#passcode-save').click();
+  // A second click while the first is pending sends nothing more.
+  assert.equal(await h.view.locator('#passcode-save').isDisabled(), true);
+  await until(() => h.poki.calls.some(c => c.name === 'screen_passcode_set'));
+  await h.view.locator('#device').selectOption('phone-b');
+  await until(() => h.poki.calls.some(c => c.name === 'screen_open' && c.args.device === 'phone-b'));
+  const set = h.poki.calls.filter(c => c.name === 'screen_passcode_set');
+  assert.equal(set.length, 1);
+  assert.equal(set[0].args.stream, streamA, 'saved through Phone A\'s own stream');
+  // The reply arrives while Phone B is chosen: B's control does not change.
+  await delay(2000);
+  assert.equal(await h.view.locator('#passcode').isVisible(), true, 'Phone B still offers the input');
+  assert.equal(await h.view.locator('#passcode-saved').isVisible(), false, 'Phone B does not claim a saved passcode');
+  assert.equal(await h.view.locator('#passcode-save').isDisabled(), false);
+  // Back on Phone A, its passcode shows as saved.
+  await h.view.locator('#device').selectOption('phone-a');
+  await until(() => h.view.locator('#passcode-saved').isVisible());
   assert.deepEqual(h.errors, []);
 });

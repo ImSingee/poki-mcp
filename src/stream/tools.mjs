@@ -209,11 +209,14 @@ export async function runScreenTool(session, name, args, { resolve, signal, scre
     case 'screen_takeover': return takeOver(session, viewer, { token: args.token, approve });
     case 'screen_passcode_set': {
       if (!validPasscode(args.passcode)) return failure('A passcode is 4 to 128 printable ASCII characters. Nothing was saved.', { reason: 'invalid_passcode' });
-      await savePasscode(viewer.device, args.passcode);
+      // The error names a file system failure, never the passcode.
+      try { await savePasscode(viewer.device, args.passcode); }
+      catch (error) { return failure(`${error.message} Nothing was saved.`, { reason: 'save_failed' }); }
       return result({ saved: true }, 'Passcode saved.');
     }
     case 'screen_passcode_clear': {
-      await removePasscode(viewer.device);
+      try { await removePasscode(viewer.device); }
+      catch (error) { return failure(`${error.message} It is still saved.`, { reason: 'remove_failed', saved: await hasPasscode(viewer.device) }); }
       return result({ saved: false }, 'Passcode removed.');
     }
     case 'screen_rtc_config': {

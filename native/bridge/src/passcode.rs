@@ -1,8 +1,10 @@
 //! The lock screen's passcode entry, recognized in an accessibility tree before the bridge types
-//! a saved passcode there. Ported from examples/unlock_iphone.rs, without its keypad-coordinate
-//! taps and its wake/button press: the caller positions the screen, and every character goes in
-//! over the HID keyboard. Nothing is typed unless SpringBoard alone is in front and its
-//! "Enter Passcode" entry is on screen, so the passcode cannot land in a visible field elsewhere.
+//! a saved passcode there. Ported from examples/unlock_iphone.rs, including its read before the
+//! wake: the keypad's dots are not in the tree, so a keypad is used only when the bridge brought it
+//! up itself from a lock screen that showed no passcode entry. Every character goes in over the HID
+//! keyboard (the example taps keypad coordinates). Nothing is typed unless SpringBoard alone is in
+//! front and its "Enter Passcode" entry is on screen, so the passcode cannot land in a visible
+//! field elsewhere.
 use serde_json::Value as Json;
 
 const SPRINGBOARD: &str = "com.apple.springboard";
@@ -181,6 +183,70 @@ pub fn lock_screen(tree: &Json) -> std::result::Result<Screen, &'static str> {
     }
 }
 
+/// What the screen before the wake allows.
+#[derive(Debug, PartialEq)]
+pub enum Before {
+    /// The lock screen's empty passcode field already has the keyboard: type without waking.
+    FieldReady,
+    /// Press Home to bring up a fresh passcode entry. The keypad may be used afterwards only when
+    /// this read showed for certain that no entry was up, since a keypad's dots are not in the tree.
+    Wake { keypad_allowed: bool },
+}
+
+/// Decides from the tree read before the wake (None when it could not be read) whether the
+/// passcode entry may be brought up and used. An entry already up is refused unless it is an empty
+/// field: a keypad then may hold digits someone typed, and the passcode would be appended to them.
+pub fn before_wake(tree: Option<&Json>) -> std::result::Result<Before, &'static str> {
+    let Some(tree) = tree else {
+        return Ok(Before::Wake {
+            keypad_allowed: false,
+        });
+    };
+    if !springboard_in_front(tree) {
+        return Err("the app in front is not the lock screen");
+    }
+    match lock_screen(tree) {
+        Ok(Screen {
+            entry: Entry::EmptyField,
+            ..
+        }) => Ok(Before::FieldReady),
+        Ok(_) => Err(
+            "the passcode keypad was already up and may hold digits typed before; lock the iPhone (press_button lock) and call enter_passcode again, which brings up a fresh passcode entry itself",
+        ),
+        Err(why @ "the passcode field already holds text") => Err(why),
+        Err(_) if title_shown(tree) => Err(
+            "the passcode entry was already up and may hold digits typed before; lock the iPhone (press_button lock) and call enter_passcode again, which brings up a fresh passcode entry itself",
+        ),
+        Err(_) => Ok(Before::Wake {
+            keypad_allowed: true,
+        }),
+    }
+}
+
+/// Checks the passcode entry the wake brought up before anything is typed there.
+pub fn after_wake(tree: &Json, keypad_allowed: bool) -> std::result::Result<(), &'static str> {
+    match lock_screen(tree)?.entry {
+        Entry::Keypad { .. } if !keypad_allowed => Err(
+            "the screen before the wake could not be read, so the keypad may hold digits typed before",
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Whether any "Enter Passcode" title is on SpringBoard's screen, complete entry or not.
+fn title_shown(tree: &Json) -> bool {
+    tree.get("elements")
+        .and_then(Json::as_array)
+        .is_some_and(|elements| {
+            elements.iter().any(|e| {
+                text(e, "role") == "StaticText"
+                    && TITLES
+                        .iter()
+                        .any(|t| text(e, "label").eq_ignore_ascii_case(t))
+            })
+        })
+}
+
 /// Whether SpringBoard is still the app in front, checked before Return is pressed.
 pub fn springboard_in_front(tree: &Json) -> bool {
     tree.get("foreground_app")
@@ -313,6 +379,50 @@ mod tests {
         assert!(lock_screen(&tree(SPRINGBOARD, vec![off])).is_err());
         // Two fields: which one has focus is not known.
         assert!(lock_screen(&tree(SPRINGBOARD, vec![field(""), field("")])).is_err());
+    }
+
+    #[test]
+    fn a_keypad_is_used_only_when_the_wake_brought_it_up() {
+        // Already up before the wake: its dots are not in the tree, so it may hold digits.
+        assert!(before_wake(Some(&tree(SPRINGBOARD, keypad(true)))).is_err());
+        // Up but not recognized as complete (a key missing): still refused, never woken over.
+        let mut partial = keypad(true);
+        partial.remove(3);
+        assert!(before_wake(Some(&tree(SPRINGBOARD, partial))).is_err());
+        // Text already in the field, or another app in front: refused before any wake.
+        assert!(before_wake(Some(&tree(SPRINGBOARD, vec![field("•")]))).is_err());
+        assert!(before_wake(Some(&tree("com.apple.mobilesafari", vec![]))).is_err());
+        // An empty field that has the keyboard is typed into without a wake.
+        assert_eq!(
+            before_wake(Some(&tree(SPRINGBOARD, vec![field("")]))),
+            Ok(Before::FieldReady)
+        );
+        // The lock screen without its passcode entry: wake, and the fresh keypad may be used.
+        let mut locked = tree(SPRINGBOARD, vec![]);
+        locked["elements"][2]["label"] = json!("Swipe up to open");
+        let woke = before_wake(Some(&locked)).unwrap();
+        assert_eq!(
+            woke,
+            Before::Wake {
+                keypad_allowed: true
+            }
+        );
+        assert_eq!(after_wake(&tree(SPRINGBOARD, keypad(true)), true), Ok(()));
+        // Unreadable before the wake: only an empty field may be used afterwards.
+        let unknown = before_wake(None).unwrap();
+        assert_eq!(
+            unknown,
+            Before::Wake {
+                keypad_allowed: false
+            }
+        );
+        assert!(after_wake(&tree(SPRINGBOARD, keypad(true)), false).is_err());
+        assert_eq!(
+            after_wake(&tree(SPRINGBOARD, vec![field("")]), false),
+            Ok(())
+        );
+        // The wake must bring up the entry: anything else is refused.
+        assert!(after_wake(&locked, true).is_err());
     }
 
     #[test]

@@ -1288,13 +1288,31 @@ async fn enter_passcode(
     rsd: &mut RsdHandshake,
     passcode: &str,
 ) -> Result<Value> {
-    let tree = ax::read_tree_with_timeout(adapter, rsd, false, Duration::from_secs(8))
-        .await
-        .map_err(|_| not_sent_error("Nothing was entered: the lock screen could not be read. Inspect the phone; do not automatically retry."))?;
-    if let Err(why) = passcode::lock_screen(&tree) {
-        return Err(not_sent_error(format!(
+    let refused = |why: &str| {
+        not_sent_error(format!(
             "Nothing was entered: {why}. Inspect the phone; do not automatically retry."
-        )));
+        ))
+    };
+    let read = Duration::from_secs(8);
+    let before = ax::read_tree_with_timeout(adapter, rsd, false, read).await.ok();
+    match passcode::before_wake(before.as_ref()).map_err(refused)? {
+        passcode::Before::FieldReady => {}
+        passcode::Before::Wake { keypad_allowed } => {
+            // Home brings up the lock screen's passcode entry, fresh and empty, as in the example.
+            let mut buttons = Indigo::connect_rsd(adapter, rsd)
+                .await
+                .map_err(not_sent_error)?;
+            let (code, duration) = button_usage("home")?;
+            buttons.send_button(0x0c, code, ButtonState::Down).await?;
+            tokio::time::sleep(Duration::from_millis(duration)).await;
+            buttons.send_button(0x0c, code, ButtonState::Up).await?;
+            drop(buttons);
+            tokio::time::sleep(Duration::from_millis(2000)).await;
+            let tree = ax::read_tree_with_timeout(adapter, rsd, false, read)
+                .await
+                .map_err(|_| refused("Home was pressed, but the lock screen could not be read afterwards"))?;
+            passcode::after_wake(&tree, keypad_allowed).map_err(refused)?;
+        }
     }
     let mut keyboard = Keyboard::connect(adapter, rsd).await?;
     let outcome = type_passcode(&mut keyboard, passcode).await;

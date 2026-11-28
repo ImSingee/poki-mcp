@@ -3,7 +3,7 @@
 // error, or a log — the tests grep for it where it must not be.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, readdir, stat, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, readdir, stat, mkdir, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -37,6 +37,30 @@ test('passcode storage: plain text, 0700 directory and 0600 file, atomic, valida
   await removePasscode('phone-1', { stateDir });
   assert.equal(await hasPasscode('phone-1', { stateDir }), false);
   assert.equal(await readPasscode('phone-1', { stateDir }), undefined);
+});
+
+test('overlapping saves for one iPhone leave exactly one of the passcodes, never a mix', async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'poki-passcodes-'));
+  t.after(() => execFileSync('rm', ['-rf', stateDir]));
+  for (let round = 0; round < 20; round++) {
+    const long = '12345678901234567890', short = '4321';
+    await Promise.all([savePasscode('phone-1', long, { stateDir }), savePasscode('phone-1', short, { stateDir }), removePasscode('phone-1', { stateDir }), savePasscode('phone-1', short, { stateDir })]);
+    // Applied in the order asked: the last save wins whole.
+    assert.equal(await readPasscode('phone-1', { stateDir }), short);
+    assert.deepEqual(await readdir(join(stateDir, 'passcodes')), ['phone-1'], 'no temporary file is left behind');
+  }
+});
+
+test('a passcode that cannot be deleted is reported, not confirmed as removed', { skip: process.getuid?.() === 0 && 'root ignores directory permissions' }, async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'poki-passcodes-'));
+  t.after(async () => { await chmod(join(stateDir, 'passcodes'), 0o700).catch(() => {}); execFileSync('rm', ['-rf', stateDir]); });
+  await savePasscode('phone-1', '1357', { stateDir });
+  await chmod(join(stateDir, 'passcodes'), 0o500);
+  await assert.rejects(removePasscode('phone-1', { stateDir }), /could not be removed/);
+  assert.equal(await hasPasscode('phone-1', { stateDir }), true);
+  // Removing one that is not there is not a failure.
+  await chmod(join(stateDir, 'passcodes'), 0o700);
+  await removePasscode('phone-2', { stateDir });
 });
 
 // A daemon fixture with one wirelessly paired iPhone, as in pairing.test.mjs.
@@ -187,6 +211,16 @@ test('screen_passcode_set and clear save and remove the stream device\'s passcod
   assert.ok(!JSON.stringify(invalid).includes('12\n4'), 'the refusal never carries the passcode');
   assert.equal(await readPasscode('fixture-phone'), passcode, 'the earlier passcode stays');
 
+  // A removal that fails says so and keeps showing it as saved: the passcode is still usable.
+  if (process.getuid?.() !== 0) {
+    const passcodes = join(process.env.POKI_MCP_STATE_DIR, 'passcodes');
+    await chmod(passcodes, 0o500);
+    const stuck = await runScreenTool(session, 'screen_passcode_clear', { stream }, { resolve, screens }).finally(() => chmod(passcodes, 0o700));
+    assert.equal(stuck.isError, true);
+    assert.equal(stuck.structuredContent.reason, 'remove_failed');
+    assert.equal(stuck.structuredContent.saved, true);
+    assert.equal(await hasPasscode('fixture-phone'), true);
+  }
   const cleared = await runScreenTool(session, 'screen_passcode_clear', { stream }, { resolve, screens });
   assert.deepEqual(cleared.structuredContent, { saved: false });
   assert.equal(await hasPasscode('fixture-phone'), false);

@@ -366,8 +366,8 @@ async function startStream({ reconnect = false } = {}) {
     return;
   }
   if (generation !== state.generation) { call('screen_close', { stream: opened.stream }).catch(() => {}); return; }
-  Object.assign(state, { stream: opened.stream, codec: opened.codec, codecString: opened.codec_string, width: opened.width, height: opened.height, failures: 0 });
-  if (typeof opened.passcode_saved === 'boolean') passcodeSaved(opened.passcode_saved);
+  Object.assign(state, { stream: opened.stream, streamDevice: opened.device ?? state.device, codec: opened.codec, codecString: opened.codec_string, width: opened.width, height: opened.height, failures: 0 });
+  if (typeof opened.passcode_saved === 'boolean') passcodeSaved(opened.device ?? state.device, opened.passcode_saved);
   decodedSeq = 0; resetChain();
   decoder = new Decoder(state.codec, state.codecString ?? (state.codec === 'hevc' ? 'hvc1.1.6.L120.90' : 'avc1.42E01F'), decoded, () => fallBack(generation));
   if (settings.rtc && typeof RTCPeerConnection !== 'undefined' && await tryRtc(generation)) return;
@@ -673,33 +673,43 @@ $('confirm-yes').onclick = async () => {
 // ---- The passcode the agent may type on the lock screen ---------------------------------------
 // Saved on the Poki computer in plain text, never shown here again: saving writes it through the
 // host to the daemon, the input clears, and only "Passcode saved" remains. Remove deletes it.
+// A request answers for the device it was made for: the person may choose another iPhone while it
+// is pending, and that one's control must not change.
 function renderPasscode() {
-  const saved = Boolean(state.devices.find(d => d.id === state.device)?.passcode_saved ?? state.passcodeSaved);
+  const saved = Boolean(state.devices.find(d => d.id === state.device)?.passcode_saved);
   $('passcode-bar').hidden = !state.device || !state.canCall;
   $('passcode').hidden = saved; $('passcode-save').hidden = saved;
   $('passcode-saved').hidden = !saved; $('passcode-remove').hidden = !saved;
+  $('passcode-save').disabled = $('passcode-remove').disabled = state.passcodeBusy === state.device;
 }
-function passcodeSaved(saved) {
-  state.passcodeSaved = saved;
-  const device = state.devices.find(d => d.id === state.device);
-  if (device) device.passcode_saved = saved;
-  renderPasscode();
+function passcodeSaved(device, saved) {
+  const entry = state.devices.find(d => d.id === device);
+  if (entry) entry.passcode_saved = saved;
+  if (device === state.device) renderPasscode();
+}
+// The stream names the device on the daemon's side, so it must be the chosen iPhone's own.
+async function changePasscode(name, args) {
+  const device = state.device, stream = state.stream;
+  if (!stream || state.streamDevice !== device) { notice('The screen is not connected.'); return; }
+  state.passcodeBusy = device; renderPasscode();
+  try { await call(name, { stream, ...args }); return device; }
+  catch (error) { notice(error.message); }
+  finally { if (state.passcodeBusy === device) state.passcodeBusy = undefined; renderPasscode(); }
 }
 $('passcode-save').onclick = async () => {
   const passcode = $('passcode').value;
   if (!passcode) { notice('Type the passcode first.'); return; }
-  if (!state.stream) { notice('The screen is not connected.'); return; }
-  try {
-    await call('screen_passcode_set', { stream: state.stream, passcode });
-    $('passcode').value = '';
-    passcodeSaved(true);
-    notice('Passcode saved. The agent can enter it on the lock screen; it is stored in plain text on the Poki computer.');
-  } catch (error) { notice(error.message); }
+  const device = await changePasscode('screen_passcode_set', { passcode });
+  if (!device) return;
+  $('passcode').value = '';
+  passcodeSaved(device, true);
+  if (device === state.device) notice('Passcode saved. The agent can enter it on the lock screen; it is stored in plain text on the Poki computer.');
 };
 $('passcode-remove').onclick = async () => {
-  if (!state.stream) return;
-  try { await call('screen_passcode_clear', { stream: state.stream }); passcodeSaved(false); notice('Passcode removed.'); }
-  catch (error) { notice(error.message); }
+  const device = await changePasscode('screen_passcode_clear', {});
+  if (!device) return;
+  passcodeSaved(device, false);
+  if (device === state.device) notice('Passcode removed.');
 };
 
 // ---- Devices --------------------------------------------------------------------------------
@@ -715,7 +725,8 @@ async function refreshDevices() {
   renderPasscode();
   if (!state.devices.length) { $('placeholder').textContent = 'No iPhone is paired with this computer.'; $('placeholder').hidden = false; }
 }
-$('device').onchange = () => { state.device = $('device').value; $('takeover').hidden = true; renderPasscode(); void openStream(); };
+// A passcode typed for one iPhone is never saved for another.
+$('device').onchange = () => { state.device = $('device').value; $('takeover').hidden = true; $('passcode').value = ''; renderPasscode(); void openStream(); };
 
 // Stats in the corner: transport, codec, frames shown per second, and the last batch's round trip.
 setInterval(() => {

@@ -969,10 +969,12 @@ export class Session {
     // Before its config is deleted: the helper's socket is named after that config's path.
     const helper = await disconnectRemote(target).catch(error => ({ running: undefined, error: error.message }));
     await unregisterRemote(target.id);
-    await removePasscode(target.id);
+    // The pairing is already gone, so a passcode that could not be deleted is reported, not thrown.
+    const passcodeError = await removePasscode(target.id).then(() => undefined, error => error.message);
     for (const session of sessions) session.contexts.delete(target.id);
     const phoneCleanup = 'The iPhone may still list this computer as paired. To remove it there too, look in Settings › Privacy & Security › Developer Mode, or in the Developer settings for Clear Trusted Computers (which removes every trusted computer), depending on what your iOS version offers.';
-    return structured({ unpaired: true, device: { id: target.id, name: target.name }, approval, cancelled_operations: cancelled, helper, removed: ['remote-devices.json entry', `remote/${target.id}/ (configuration and pairing record)`, 'saved passcode'], phone_cleanup: phoneCleanup },
-      `Removed ${target.name} (${target.id}) from this computer. It no longer appears in list_devices. ${phoneCleanup}`);
+    const passcodeNote = passcodeError ? ` ${passcodeError} Delete passcodes/${target.id} in the state directory.` : '';
+    return structured({ unpaired: true, device: { id: target.id, name: target.name }, approval, cancelled_operations: cancelled, helper, removed: ['remote-devices.json entry', `remote/${target.id}/ (configuration and pairing record)`, ...(passcodeError ? [] : ['saved passcode'])], ...(passcodeError ? { passcode_error: passcodeError } : {}), phone_cleanup: phoneCleanup },
+      `Removed ${target.name} (${target.id}) from this computer. It no longer appears in list_devices.${passcodeNote} ${phoneCleanup}`);
   }
 }
