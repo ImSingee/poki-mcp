@@ -223,13 +223,22 @@ pub fn before_wake(tree: Option<&Json>) -> std::result::Result<Before, &'static 
     }
 }
 
-/// Checks the passcode entry the wake brought up before anything is typed there.
-pub fn after_wake(tree: &Json, keypad_allowed: bool) -> std::result::Result<(), &'static str> {
+/// Checks the passcode entry the wake brought up before anything is typed there, and returns it.
+pub fn after_wake(tree: &Json, keypad_allowed: bool) -> std::result::Result<Entry, &'static str> {
     match lock_screen(tree)?.entry {
         Entry::Keypad { .. } if !keypad_allowed => Err(
             "the screen before the wake could not be read, so the keypad may hold digits typed before",
         ),
-        _ => Ok(()),
+        entry => Ok(entry),
+    }
+}
+
+/// Whether Return must follow the passcode: a passcode field always waits for it, and the keypad
+/// submits 4- and 6-digit codes by itself but waits for OK (Return) after any other.
+pub fn needs_return(entry: &Entry, pin: &str) -> bool {
+    match entry {
+        Entry::EmptyField => true,
+        Entry::Keypad { .. } => !submits_itself(pin),
     }
 }
 
@@ -407,7 +416,10 @@ mod tests {
                 keypad_allowed: true
             }
         );
-        assert_eq!(after_wake(&tree(SPRINGBOARD, keypad(true)), true), Ok(()));
+        assert!(matches!(
+            after_wake(&tree(SPRINGBOARD, keypad(true)), true),
+            Ok(Entry::Keypad { .. })
+        ));
         // Unreadable before the wake: only an empty field may be used afterwards.
         let unknown = before_wake(None).unwrap();
         assert_eq!(
@@ -419,10 +431,22 @@ mod tests {
         assert!(after_wake(&tree(SPRINGBOARD, keypad(true)), false).is_err());
         assert_eq!(
             after_wake(&tree(SPRINGBOARD, vec![field("")]), false),
-            Ok(())
+            Ok(Entry::EmptyField)
         );
         // The wake must bring up the entry: anything else is refused.
         assert!(after_wake(&locked, true).is_err());
+    }
+
+    #[test]
+    fn a_passcode_field_always_needs_return_and_the_keypad_only_for_other_lengths() {
+        let pad = lock_screen(&tree(SPRINGBOARD, keypad(true))).unwrap().entry;
+        assert!(!needs_return(&pad, "1234") && !needs_return(&pad, "813790"));
+        assert!(needs_return(&pad, "12345") && needs_return(&pad, "12345678"));
+        // A field waits for Return whatever the passcode looks like, digits included.
+        assert!(
+            needs_return(&Entry::EmptyField, "1234") && needs_return(&Entry::EmptyField, "813790")
+        );
+        assert!(needs_return(&Entry::EmptyField, "Bear 2 honey!"));
     }
 
     #[test]

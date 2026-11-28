@@ -1295,8 +1295,8 @@ async fn enter_passcode(
     };
     let read = Duration::from_secs(8);
     let before = ax::read_tree_with_timeout(adapter, rsd, false, read).await.ok();
-    match passcode::before_wake(before.as_ref()).map_err(refused)? {
-        passcode::Before::FieldReady => {}
+    let entry = match passcode::before_wake(before.as_ref()).map_err(refused)? {
+        passcode::Before::FieldReady => passcode::Entry::EmptyField,
         passcode::Before::Wake { keypad_allowed } => {
             // Home brings up the lock screen's passcode entry, fresh and empty, as in the example.
             let mut buttons = Indigo::connect_rsd(adapter, rsd)
@@ -1311,14 +1311,15 @@ async fn enter_passcode(
             let tree = ax::read_tree_with_timeout(adapter, rsd, false, read)
                 .await
                 .map_err(|_| refused("Home was pressed, but the lock screen could not be read afterwards"))?;
-            passcode::after_wake(&tree, keypad_allowed).map_err(refused)?;
+            passcode::after_wake(&tree, keypad_allowed).map_err(refused)?
         }
-    }
+    };
     let mut keyboard = Keyboard::connect(adapter, rsd).await?;
     let outcome = type_passcode(&mut keyboard, passcode).await;
-    // Return submits a passcode iOS does not submit itself, but only while the lock
-    // screen is still in front: typed text in a field goes nowhere without it.
-    let needs_return = !passcode::submits_itself(passcode);
+    // Return is pressed only while the lock screen is still in front: typed text in a
+    // field goes nowhere without it.
+    // A passcode field waits for Return; the keypad submits 4- and 6-digit codes by itself.
+    let needs_return = passcode::needs_return(&entry, passcode);
     let submitted = async {
         outcome?;
         if needs_return {
