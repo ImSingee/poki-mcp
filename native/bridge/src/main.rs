@@ -1281,7 +1281,6 @@ async fn type_passcode(keyboard: &mut Keyboard, passcode: &str) -> Result<()> {
     Ok(())
 }
 
-/// A wait between HID reports, from an environment variable (0..10000 ms) or the default.
 /// Types the saved passcode on the lock screen, only once its entry is confirmed in front:
 /// anywhere else the characters would land in a visible field.
 async fn enter_passcode(
@@ -1301,28 +1300,37 @@ async fn enter_passcode(
     let outcome = type_passcode(&mut keyboard, passcode).await;
     // Return submits a passcode iOS does not submit itself, but only while the lock
     // screen is still in front: typed text in a field goes nowhere without it.
+    let needs_return = !passcode::submits_itself(passcode);
     let submitted = async {
         outcome?;
-        if !passcode::submits_itself(passcode) {
+        if needs_return {
             let still = ax::read_tree_with_timeout(adapter, rsd, false, Duration::from_secs(8)).await;
             if still.as_ref().ok().is_some_and(passcode::springboard_in_front) {
                 chord(&mut keyboard, 0x28, &[]).await?;
+                return Ok(true);
             }
         }
-        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+        Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(false)
     }
     .await;
     let cleanup = keyboard.close().await;
-    submitted?;
+    let return_pressed = submitted?;
     cleanup?;
+    let instruction = if needs_return && !return_pressed {
+        "The passcode was typed on the lock screen, but Return was not pressed because the lock screen was no longer confirmed in front. Check the screen before reporting success; do not automatically retry."
+    } else {
+        "The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry."
+    };
     Ok(json!({
         "sent": true,
+        "return_pressed": return_pressed,
         "screen_change_verified": false,
         "unlock_verified": false,
-        "instruction": "The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry."
+        "instruction": instruction
     }))
 }
 
+/// A wait between HID reports, from an environment variable (0..10000 ms) or the default.
 fn hid_wait(name: &str, default_ms: u64) -> Duration {
     Duration::from_millis(
         std::env::var(name)

@@ -693,7 +693,7 @@ $('passcode-save').onclick = async () => {
     await call('screen_passcode_set', { stream: state.stream, passcode });
     $('passcode').value = '';
     passcodeSaved(true);
-    notice('Passcode saved. The agent can enter it on the lock screen; it is stored in plain text on this computer.');
+    notice('Passcode saved. The agent can enter it on the lock screen; it is stored in plain text on the Poki computer.');
   } catch (error) { notice(error.message); }
 };
 $('passcode-remove').onclick = async () => {

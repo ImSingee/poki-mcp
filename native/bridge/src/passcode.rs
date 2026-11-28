@@ -39,11 +39,7 @@ pub fn valid(pin: &str) -> bool {
 }
 
 fn text<'a>(element: &'a Json, key: &str) -> &'a str {
-    element
-        .get(key)
-        .and_then(Json::as_str)
-        .unwrap_or("")
-        .trim()
+    element.get(key).and_then(Json::as_str).unwrap_or("").trim()
 }
 
 fn frame(element: &Json) -> Option<(f64, f64, f64, f64)> {
@@ -282,7 +278,7 @@ mod tests {
         assert!(lock_screen(&tree("com.tencent.xin", vec![field("")])).is_err());
         assert!(lock_screen(&json!({"elements":[]})).is_err());
         // Text already in the field.
-        assert!(lock_screen(&tree(SPRINGBOARD, vec![field("••")])) .is_err());
+        assert!(lock_screen(&tree(SPRINGBOARD, vec![field("••")])).is_err());
         assert!(
             lock_screen(&tree(
                 SPRINGBOARD,
