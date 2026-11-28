@@ -36,7 +36,9 @@ device. The MCP server itself is plain Node.js.
 
 ## Requirements
 
-- A Linux host (verified on Arch Linux, x86_64) with usbmuxd running
+- A Linux host (verified on Arch Linux, x86_64). usbmuxd must be running
+  for an iPhone connected over USB; an iPhone paired over Wi-Fi with
+  `pair_device` needs no usbmuxd
 - An iPhone with Developer Mode and UI Automation enabled
   (see [Physical iPhone setup](docs/physical-iphone.md); the device
   steps are the same as upstream)

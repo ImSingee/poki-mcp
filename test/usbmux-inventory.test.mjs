@@ -61,3 +61,28 @@ test('a phone attached over USB and Wi-Fi sync is listed once, over USB', async 
     { id: 'phone-b', connection: 'USB' },
   ]);
 });
+
+// No usbmuxd at all is not an inventory failure: a RemotePairing-only host has none. devices.py
+// then prints an empty list and exits 3, which the daemon reads as zero USB devices.
+async function withoutUsbmuxd(t, socket) {
+  const failed = await promisify(execFile)('python3', [join(import.meta.dirname, '../native/devices.py')], { env: { ...process.env, POKI_USBMUXD_SOCKET: socket } })
+    .then(() => assert.fail('devices.py succeeded without usbmuxd'), error => error);
+  assert.equal(failed.code, 3, failed.stderr);
+  assert.deepEqual(JSON.parse(failed.stdout), []);
+  assert.equal(failed.stderr, '');
+}
+
+test('a missing usbmuxd socket is reported as no USB device with exit 3', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poki-usbmuxd-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await withoutUsbmuxd(t, join(dir, 'usbmuxd'));
+});
+
+test('a usbmuxd socket nobody listens on is reported as no USB device with exit 3', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poki-usbmuxd-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socket = join(dir, 'usbmuxd');
+  // A bound socket file left behind by a stopped usbmuxd refuses connections.
+  await promisify(execFile)('python3', ['-c', 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])', socket]);
+  await withoutUsbmuxd(t, socket);
+});

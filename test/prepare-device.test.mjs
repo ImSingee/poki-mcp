@@ -65,6 +65,19 @@ test('prepare-device names usbmuxd, not Finder, on Linux when no device is attac
   assert.doesNotMatch(failed.stderr, /Finder|devicectl/);
 });
 
+test('prepare-device says usbmuxd is not running when no usbmuxd answers', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poki-prepare-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'bin'));
+  // native/devices.py's answer when the usbmuxd socket is missing or refuses.
+  await writeFile(join(dir, 'bin/python3'), `#!/bin/sh\necho '[]'\nexit 3\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, IDEVICE_TOOLS: join(dir, 'bin/idevice') };
+  const failed = await run(process.execPath, [script], { env }).then(() => assert.fail('preparation succeeded'), error => error);
+  assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /usbmuxd is not running/);
+  assert.doesNotMatch(failed.stderr, /usbmuxd answered|Command failed|at file:/);
+});
+
 // The fake pymobiledevice3 "mounts" the image by creating a marker; the fake idevice then lists
 // displayservice. A pymobiledevice3 that changes nothing leaves the service missing.
 async function linuxPhone(t, { mounts }) {

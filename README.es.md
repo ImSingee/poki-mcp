@@ -23,7 +23,7 @@ Un puente escrito en Rust y basado en [idevice](https://github.com/jkcoxson/idev
 
 ## Requisitos
 
-- Un equipo Linux con usbmuxd en funcionamiento (verificado en Arch Linux, x86_64)
+- Un equipo Linux (verificado en Arch Linux, x86_64). Un iPhone conectado por USB necesita usbmuxd en funcionamiento; un iPhone emparejado por Wi-Fi con `pair_device` no necesita usbmuxd
 - Un iPhone con el Modo de desarrollador y la Automatización de la interfaz activados (consulta [Configuración de un iPhone físico](docs/physical-iphone.md); los pasos en el dispositivo son los mismos que en el proyecto original)
 - Node.js 24+, Rust (vía rustup), Python 3, ffmpeg, git
 - pymobiledevice3 (`pip install pymobiledevice3`, o en un entorno virtual; apunta `POKI_PYMOBILEDEVICE3` a su ubicación si no está en el `PATH`)
