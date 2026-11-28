@@ -32,8 +32,9 @@ Not supported on Linux:
 
 ## Requirements
 
-- Linux with usbmuxd installed and running (Arch: `pacman -S usbmuxd`;
-  Debian/Ubuntu: `apt install usbmuxd`)
+- Linux. usbmuxd is needed only for iPhones connected over USB (Arch:
+  `pacman -S usbmuxd`; Debian/Ubuntu: `apt install usbmuxd`); pairing an
+  iPhone over Wi-Fi with `pair_device` works without it
 - Node.js 24 or newer, the Rust toolchain, FFmpeg, git, python3
 - [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
   (`pip install pymobiledevice3`) for the one-time DeveloperDiskImage
@@ -41,6 +42,11 @@ Not supported on Linux:
   runtime, for the device services behind `terminate_app`, crash-log
   access and app-container export, which macOS reaches through
   `xcrun devicectl`
+- Optional: `tesseract` with language data (`tesseract-data-chi_sim`,
+  `tesseract-data-eng`, `tesseract-data-jpn` / `tesseract-ocr-chi-sim`
+  and friends), the OCR recognizer: without it `tap_text`, `wait_for`
+  and `scroll_to` cannot find text accessibility does not reach
+  (canvases, images), and the screenshot prompt check is skipped
 - Optional: `zenity`, used for the human-approval dialogs of sensitive
   tools in `ask` mode, on a host with a display
 
@@ -338,7 +344,11 @@ The screen panel (`show_screen`, [the live screen](docs/tools.md#live-screen)) n
 ## Changes from upstream
 
 - `bin/setup`: Linux prerequisite flow (no Xcode requirement; requires
-  usbmuxd, tesseract, and libplist's `plistutil` plus zip/unzip),
+  libplist's `plistutil` plus zip/unzip, and notes when usbmuxd or
+  tesseract is missing without failing — only USB needs usbmuxd, and
+  without tesseract OCR is unavailable: `tap_text`, `wait_for` and
+  `scroll_to` cannot find text accessibility does not reach, and the
+  screenshot prompt check is skipped),
   prerequisite hints worded per platform, shared idevice/Node
   steps, script-free npm install plus the sharp verification above;
   the setup test in `test/protocol.test.mjs` asserts each platform's

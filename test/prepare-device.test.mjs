@@ -50,7 +50,7 @@ test('prepare-device sends the user to Finder when usbmuxd answers with no devic
   const failed = await run(process.execPath, [script], { env }).then(() => assert.fail('preparation succeeded'), error => error);
   assert.equal(failed.code, 1);
   assert.match(failed.stderr, /Finder sidebar/);
-  assert.match(failed.stderr, /devicectl reaches only over the network/);
+  assert.match(failed.stderr, /pair_device/);
 });
 
 test('prepare-device names usbmuxd, not Finder, on Linux when no device is attached', { skip: linuxOnly }, async t => {

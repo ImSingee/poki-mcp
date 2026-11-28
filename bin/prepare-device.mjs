@@ -9,7 +9,9 @@ import { signingRefused, ddiRecovery } from '../src/ddi-failure.mjs';
 const fail = message => { console.error(message); process.exit(1); };
 const execute = promisify(execFile);
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { image: { type: 'string' } } });
-const { stdout } = await execute('python3', [join(root, 'native/devices.py')], { timeout: 8000 });
+// devices.py exits 3 with an empty list when no usbmuxd answers: that is no USB device, not a crash.
+const { stdout } = await execute('python3', [join(root, 'native/devices.py')], { timeout: 8000 })
+  .catch(error => { if (error.code === 3) return { stdout: '[]' }; throw error; });
 const ids = [...new Set(JSON.parse(stdout).map(d => d.id).filter(Boolean))];
 if (!ids.length) fail(noUsbDevice);
 const selected = positionals[0] ?? (ids.length === 1 ? ids[0] : undefined);

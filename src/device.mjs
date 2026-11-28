@@ -11,7 +11,7 @@ import { join, extname, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { root, stateDir, idevice, noUsbDevice } from './config.mjs';
+import { root, stateDir, idevice, noUsbDevice, noUsbmuxd } from './config.mjs';
 import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairingTools, screenTools } from './tools.mjs';
 import { runScreenTool } from './stream/tools.mjs';
 import { screens } from './stream/hub.mjs';
@@ -746,10 +746,17 @@ export class Session {
     while (entry.waiters.length && entry.waiters[0].seq <= entry.placed + 1) entry.waiters.shift().resolve();
   }
   async inventory(all = false) {
-    const { stdout } = await this.run('python3', [join(root, 'native/devices.py')], 8000);
+    // devices.py exits 3 with an empty list when no usbmuxd answers: zero USB devices then,
+    // not an error — a RemotePairing-only host has no usbmuxd at all. Any other failure surfaces.
+    this.usbmuxdDown = false;
+    const { stdout } = await this.run('python3', [join(root, 'native/devices.py')], 8000).catch(error => {
+      if (error.code !== 3) throw error;
+      this.usbmuxdDown = true;
+      return { stdout: '[]' };
+    });
     const physical = new Map();
     for (const device of JSON.parse(stdout)) {
-      if (!device.id || (physical.has(device.id) && device.connection !== 'USB')) continue;
+      if (!device.id || physical.has(device.id)) continue;
       physical.set(device.id, { ...device, kind: 'physical', name: this.physicalNames.get(device.id) ?? device.id });
     }
     for (const remote of await remoteDevices()) physical.set(remote.id, remote);
@@ -900,7 +907,7 @@ export class Session {
     // A sole device is the one to name. Several devices, or none, leave the choice to the caller.
     const sole = devices.length === 1 ? { default: devices[0].id, default_note: `The only device listed. Pass device: ${JSON.stringify(devices[0].id)} on every call.` } : {};
     const pairing = { host: pairingJobs.host(), jobs: pairingJobs.list() };
-    return structured({ devices, ...sole, pairing, ...(devices.some(d => d.kind === 'physical') ? {} : { notice: noUsbDevice }), ...(args.include_all_simulators ? { simulator_models: await simulatorModels() } : {}) });
+    return structured({ devices, ...sole, pairing, ...(devices.some(d => d.kind === 'physical') ? {} : { notice: this.usbmuxdDown ? noUsbmuxd : noUsbDevice }), ...(args.include_all_simulators ? { simulator_models: await simulatorModels() } : {}) });
   }
   async dispatchPairing(name, args) {
     if (name === 'pair_device') {

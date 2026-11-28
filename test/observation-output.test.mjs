@@ -32,6 +32,16 @@ test('missing prompt OCR remains explicit without an image attachment', async t 
   assert.match(data.prompt.instruction, /Take a screenshot/);
   assert.ok(!result.content.some(item => item.type === 'image'));
 });
+test('take_screenshot reports the prompt check unavailable rather than failing when OCR is missing', async t => {
+  const f = await fixture(t);
+  await f.set({ ocrUnavailable: true });
+  const result = await f.call('take_screenshot');
+  assert.ok(!result.isError, result.content?.[0]?.text);
+  const promptCheck = result.content.find(c => c.type === 'text' && c.text.includes('Prompt check:'));
+  assert.ok(promptCheck, 'the prompt check line is still reported');
+  assert.match(promptCheck.text, /"status":"unavailable"/);
+  assert.ok(result.content.some(item => item.type === 'image'), 'the screenshot itself is still returned');
+});
 test('observe_device rejects non-boolean include_image', async t => {
   const f = await fixture(t);
   const result = await f.call('observe_device', { include_image: 'false' });

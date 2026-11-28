@@ -361,9 +361,24 @@ fn refused(why: &str) -> Box<dyn std::error::Error + Send + Sync> {
     format!("Nothing was entered: {why}. Inspect the phone; do not automatically retry.").into()
 }
 
+// Only the cable: usbmuxd's network (Wi-Fi sync) links are never used. A phone present
+// only as a Network entry counts as not connected; wireless use goes through RemotePairing.
+async fn usb_device(
+    mux: &mut UsbmuxdConnection,
+    udid: &str,
+) -> Result<idevice::usbmuxd::UsbmuxdDevice> {
+    Ok(mux
+        .get_devices()
+        .await?
+        .into_iter()
+        .filter(|device| device.udid == udid)
+        .find(|device| matches!(device.connection_type, idevice::usbmuxd::Connection::Usb))
+        .ok_or(idevice::IdeviceError::DeviceNotFound)?)
+}
+
 async fn unlock_checked(udid: &str, pin: &str) -> Result<()> {
     let mut mux = UsbmuxdConnection::default().await?;
-    let device = mux.get_device(udid).await?;
+    let device = usb_device(&mut mux, udid).await?;
     let provider = device.to_provider(UsbmuxdAddr::from_env_var()?, "poki-unlock-skill");
     let proxy = CoreDeviceProxy::connect(&provider).await?;
     let port = proxy.tunnel_info().server_rsd_port;
@@ -619,7 +634,7 @@ mod unlock_tests {
 
 async fn unlock(udid: &str, pin: &str, keypad: &Keypad) -> Result<()> {
     let mut mux = UsbmuxdConnection::default().await?;
-    let device = mux.get_device(udid).await?;
+    let device = usb_device(&mut mux, udid).await?;
     let provider = device.to_provider(UsbmuxdAddr::from_env_var()?, "poki-unlock-skill");
     let proxy = CoreDeviceProxy::connect(&provider).await?;
     let port = proxy.tunnel_info().server_rsd_port;
