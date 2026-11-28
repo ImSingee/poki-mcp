@@ -104,6 +104,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <script>${bridge}</script>
 <script>
   const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then(r => r.json());
+  const redacted = args => Object.fromEntries(Object.entries(args).map(([key, value]) => [key, key === 'passcode' ? '<redacted>' : value]));
   let lastResult, viewHtml, bridge;
   const log = line => { document.getElementById('log').textContent = new Date().toISOString().slice(11, 19) + ' ' + line + '\\n' + document.getElementById('log').textContent; };
   async function mount() {
@@ -117,7 +118,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
     slot.append(frame);
     const theme = document.getElementById('theme').value;
     bridge = new MockHost.AppBridge(null, { name: 'poki-view-host', version: '1' }, { serverTools: {} }, { hostContext: { theme, displayMode: ${JSON.stringify(shown.displayMode)}, platform: 'web', ...(${JSON.stringify(shown.displayMode)} === 'fullscreen' ? { containerDimensions: { height: 900, width: Number(document.getElementById('width').value) } } : {}) } });
-    bridge.oncalltool = async params => { log('view → ' + params.name + ' ' + JSON.stringify(params.arguments ?? {})); return post('/call', { ...params, source: 'view' }); };
+    bridge.oncalltool = async params => { log('view → ' + params.name + ' ' + JSON.stringify(redacted(params.arguments ?? {}))); return post('/call', { ...params, source: 'view' }); };
     bridge.onsizechange = ({ height }) => { if (height) frame.style.height = height + 'px'; };
     bridge.oninitialized = () => { if (lastResult) bridge.sendToolResult(lastResult); };
     await bridge.connect(new MockHost.PostMessageTransport(frame.contentWindow, frame.contentWindow));
@@ -144,8 +145,9 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 </script></body></html>`;
 
 // Every tools/call with its time (ms), who made it (agent, view, direct) and the job state it returned:
-// GET /calls.
+// GET /calls. A passcode never appears here, however a view or an agent sent it.
 const calls = [];
+const redacted = args => Object.fromEntries(Object.entries(args).map(([key, value]) => [key, key === 'passcode' ? '<redacted>' : value]));
 const body = request => new Promise(resolve => { let data = ''; request.on('data', chunk => { data += chunk; }); request.on('end', () => resolve(data ? JSON.parse(data) : {})); });
 const json = (response, value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
 const server = http.createServer(async (request, response) => {
@@ -155,7 +157,7 @@ const server = http.createServer(async (request, response) => {
     if (request.method !== 'POST') { response.writeHead(404); response.end(); return; }
     const input = await body(request);
     if (request.url === '/call') {
-      const entry = { at: new Date().toISOString(), source: input.source ?? 'direct', name: input.name, arguments: input.arguments ?? {} };
+      const entry = { at: new Date().toISOString(), source: input.source ?? 'direct', name: input.name, arguments: redacted(input.arguments ?? {}) };
       calls.push(entry);
       const result = await client.callTool({ name: input.name, arguments: input.arguments ?? {} });
       entry.ms = Date.parse(new Date().toISOString()) - Date.parse(entry.at);

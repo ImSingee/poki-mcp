@@ -40,7 +40,7 @@
   main { display: grid; gap: 8px; padding: 10px; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .bar .grow { flex: 1; min-width: 0; }
-  select, button { font: inherit; color: var(--text); background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; min-height: 30px; }
+  select, button, input { font: inherit; color: var(--text); background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; min-height: 30px; }
   button { cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -77,6 +77,13 @@
   <div class="meta">
     <div class="hint" id="hint">Click to tap, hold to long-press, drag to swipe, two fingers to pinch. Focus the screen and type to send keys.</div>
     <div class="stats" id="stats" hidden></div>
+  </div>
+  <div class="bar" id="passcode-bar" hidden>
+    <label class="hint" for="passcode">iPhone passcode</label>
+    <input id="passcode" type="password" autocomplete="off" aria-label="iPhone passcode">
+    <button id="passcode-save">Save</button>
+    <span class="hint" id="passcode-saved" hidden>Passcode saved</span>
+    <button id="passcode-remove" hidden>Remove</button>
   </div>
   <div class="error" id="error" hidden></div>
 </main>
@@ -360,6 +367,7 @@ async function startStream({ reconnect = false } = {}) {
   }
   if (generation !== state.generation) { call('screen_close', { stream: opened.stream }).catch(() => {}); return; }
   Object.assign(state, { stream: opened.stream, codec: opened.codec, codecString: opened.codec_string, width: opened.width, height: opened.height, failures: 0 });
+  if (typeof opened.passcode_saved === 'boolean') passcodeSaved(opened.passcode_saved);
   decodedSeq = 0; resetChain();
   decoder = new Decoder(state.codec, state.codecString ?? (state.codec === 'hevc' ? 'hvc1.1.6.L120.90' : 'avc1.42E01F'), decoded, () => fallBack(generation));
   if (settings.rtc && typeof RTCPeerConnection !== 'undefined' && await tryRtc(generation)) return;
@@ -662,6 +670,38 @@ $('confirm-yes').onclick = async () => {
   catch (error) { notice(error.message); }
 };
 
+// ---- The passcode the agent may type on the lock screen ---------------------------------------
+// Saved on the Poki computer in plain text, never shown here again: saving writes it through the
+// host to the daemon, the input clears, and only "Passcode saved" remains. Remove deletes it.
+function renderPasscode() {
+  const saved = Boolean(state.devices.find(d => d.id === state.device)?.passcode_saved ?? state.passcodeSaved);
+  $('passcode-bar').hidden = !state.device || !state.canCall;
+  $('passcode').hidden = saved; $('passcode-save').hidden = saved;
+  $('passcode-saved').hidden = !saved; $('passcode-remove').hidden = !saved;
+}
+function passcodeSaved(saved) {
+  state.passcodeSaved = saved;
+  const device = state.devices.find(d => d.id === state.device);
+  if (device) device.passcode_saved = saved;
+  renderPasscode();
+}
+$('passcode-save').onclick = async () => {
+  const passcode = $('passcode').value;
+  if (!passcode) { notice('Type the passcode first.'); return; }
+  if (!state.stream) { notice('The screen is not connected.'); return; }
+  try {
+    await call('screen_passcode_set', { stream: state.stream, passcode });
+    $('passcode').value = '';
+    passcodeSaved(true);
+    notice('Passcode saved. The agent can enter it on the lock screen; it is stored in plain text on this computer.');
+  } catch (error) { notice(error.message); }
+};
+$('passcode-remove').onclick = async () => {
+  if (!state.stream) return;
+  try { await call('screen_passcode_clear', { stream: state.stream }); passcodeSaved(false); notice('Passcode removed.'); }
+  catch (error) { notice(error.message); }
+};
+
 // ---- Devices --------------------------------------------------------------------------------
 async function refreshDevices() {
   try {
@@ -672,9 +712,10 @@ async function refreshDevices() {
   select.replaceChildren(...state.devices.map(d => { const option = document.createElement('option'); option.value = d.id; option.textContent = d.name && d.name !== d.id ? `${d.name}` : d.id; return option; }));
   if (!state.device && state.devices.length) state.device = (state.devices.find(d => d.connection === 'RemotePairing') ?? state.devices[0]).id;
   if (state.device) select.value = state.device;
+  renderPasscode();
   if (!state.devices.length) { $('placeholder').textContent = 'No iPhone is paired with this computer.'; $('placeholder').hidden = false; }
 }
-$('device').onchange = () => { state.device = $('device').value; $('takeover').hidden = true; void openStream(); };
+$('device').onchange = () => { state.device = $('device').value; $('takeover').hidden = true; renderPasscode(); void openStream(); };
 
 // Stats in the corner: transport, codec, frames shown per second, and the last batch's round trip.
 setInterval(() => {

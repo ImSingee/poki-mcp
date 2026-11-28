@@ -79,9 +79,13 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
     seq++;
     subscription.send({ ...frame, seq, data: garbleHevc ? Buffer.alloc(frame.data.length, 0x55) : frame.data });
   }, 100);
+  const passcodeStore = new Set();
   const handle = async (name, args) => {
     calls.push({ name, args, at: Date.now() });
-    if (name === 'list_devices') return { content: [{ type: 'text', text: '{}' }], structuredContent: { devices } };
+    if (name === 'list_devices') return { content: [{ type: 'text', text: '{}' }], structuredContent: { devices: devices.map(d => ({ ...d, passcode_saved: passcodeStore.has(d.id) })) } };
+    // Saved in memory here, so no test run writes a passcode to a real state directory.
+    if (name === 'screen_passcode_set') { passcodeStore.add('fixture-phone'); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: true } }; }
+    if (name === 'screen_passcode_clear') { passcodeStore.delete('fixture-phone'); return { content: [{ type: 'text', text: '{}' }], structuredContent: { saved: false } }; }
     if (name === 'screen_rtc_offer' && rtcOffer) return rtcOffer(args);
     if (name === 'screen_rtc_config' && rtcConfigDelayMs) await delay(rtcConfigDelayMs);
     if (name === 'screen_rtc_config' && rtcConfig) { calls.at(-1).args = args; return { content: [{ type: 'text', text: '{}' }], structuredContent: rtcConfig }; }
@@ -841,4 +845,31 @@ test('the view\'s control channel closing alone moves the panel to tool calls', 
   // At once, not when the peer's connection is noticed to be gone (seconds later).
   assert.ok(Date.now() - started < 1500, `moved to tool calls after ${Date.now() - started} ms`);
   await until(() => painted(h.frame()));
+});
+
+test('the passcode control saves and removes through the app-only tools, and never shows the value', { skip, timeout: 60000 }, async t => {
+  const h = await open(t, { settings: { rtc: false, codecs: ['jpeg'] } });
+  await h.mount(showResult);
+  await until(() => h.poki.count('screen_open') > 0);
+  // Not saved yet: the input and Save show, no "Passcode saved".
+  await until(() => h.view.locator('#passcode').isVisible());
+  assert.equal(await h.view.locator('#passcode-saved').isVisible(), false);
+  const passcode = 's3cret!PIN';
+  await h.view.locator('#passcode').fill(passcode);
+  await h.view.locator('#passcode-save').click();
+  await until(() => h.poki.calls.some(c => c.name === 'screen_passcode_set'));
+  const set = h.poki.calls.find(c => c.name === 'screen_passcode_set');
+  assert.equal(set.args.passcode, passcode, 'the view sends what the person typed');
+  assert.equal(set.args.stream, (await h.screen()).stream, 'for the stream\'s own device');
+  // The input clears and only "Passcode saved" remains: the value is never shown again.
+  await until(() => h.view.locator('#passcode-saved').isVisible());
+  assert.equal(await h.view.locator('#passcode').inputValue(), '');
+  assert.equal(await h.view.locator('#passcode').isVisible(), false);
+  const html = await h.frame().content();
+  assert.ok(!html.includes(passcode), 'the passcode is nowhere in the page');
+  await h.view.locator('#passcode-remove').click();
+  await until(() => h.poki.calls.some(c => c.name === 'screen_passcode_clear'));
+  await until(() => h.view.locator('#passcode').isVisible());
+  assert.equal(await h.view.locator('#passcode-saved').isVisible(), false);
+  assert.deepEqual(h.errors, []);
 });

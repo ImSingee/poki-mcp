@@ -1,6 +1,7 @@
 import { remoteDevices, nativeRequest, disconnectRemote } from './remote.mjs';
 import { pairingJobs, describe as describeJob, view as jobView } from './pairing/jobs.mjs';
 import { unregisterRemote } from './pairing/registry.mjs';
+import { hasPasscode, removePasscode } from './passcodes.mjs';
 import { execute, checkWork, deadline, pause, phase, signal, stopped, stoppingReason, timingCount, timingsSince, work } from './work.mjs';
 import { Coordination, managementTools } from './coordination.mjs';
 import { runBatch } from './batch.mjs';
@@ -37,7 +38,7 @@ const platformTools = new Set(['start_simulator', 'shut_down_simulator', 'start_
 // the reads it has just measured, up to a cap.
 const springBoardId = 'com.apple.springboard', springBoardExecutable = /(?:^|\/)SpringBoard(?:\.app\/SpringBoard)?$/;
 const settleMs = 600, readbackMs = 5000, maxReadbackMs = 12000;
-const reportsScreen = new Set(['tap', 'double_tap', 'long_press', 'tap_text', 'swipe', 'drag', 'scroll', 'pinch', 'touch_path', 'draw_strokes', 'type_text', 'fill', 'press_key', 'press_button', 'go_back', 'handle_alert', 'system_gesture']);
+const reportsScreen = new Set(['tap', 'double_tap', 'long_press', 'tap_text', 'swipe', 'drag', 'scroll', 'pinch', 'touch_path', 'draw_strokes', 'type_text', 'fill', 'press_key', 'press_button', 'go_back', 'handle_alert', 'system_gesture', 'enter_passcode']);
 // These exist to act on a control, so the reply says when nothing was seen to change after one.
 const touchesControl = new Set(['tap', 'double_tap', 'long_press', 'tap_text', 'go_back', 'handle_alert']);
 // Touches aimed by coordinates. A run of them in a batch (selecting photos, paging a carousel) is
@@ -764,7 +765,7 @@ export class Session {
   }
   async describeDevices(all) {
     const devices = await this.inventory(all);
-    return Promise.all(devices.map(async device => {
+    const described = await Promise.all(devices.map(async device => {
       const occupancy = this.coordinator.status(device.id, this);
       if (device.kind === 'simulator' || occupancy.occupied && !occupancy.owned_by_session) return { ...device, ...occupancy };
       if (device.wda) return { ...device, ...occupancy, readiness: 'reached through WebDriverAgent at POKI_WDA_URL; only look and do drive it' };
@@ -792,6 +793,8 @@ export class Session {
         return { ...device, remote: undefined, blocked: error.message, action: blockedAction(device) };
       }
     }));
+    // Whether enter_passcode can unlock it: a passcode the person saved in the screen panel.
+    return Promise.all(described.map(async device => device.kind === 'physical' ? { ...device, passcode_saved: await hasPasscode(device.id) } : device));
   }
   // The id a device argument names: an id, or the exact name of one device. A phone is known by its id
   // until it has been asked for its name, so an unmatched name asks the phones that are free.
@@ -964,9 +967,10 @@ export class Session {
     // Before its config is deleted: the helper's socket is named after that config's path.
     const helper = await disconnectRemote(target).catch(error => ({ running: undefined, error: error.message }));
     await unregisterRemote(target.id);
+    await removePasscode(target.id);
     for (const session of sessions) session.contexts.delete(target.id);
     const phoneCleanup = 'The iPhone may still list this computer as paired. To remove it there too, look in Settings › Privacy & Security › Developer Mode, or in the Developer settings for Clear Trusted Computers (which removes every trusted computer), depending on what your iOS version offers.';
-    return structured({ unpaired: true, device: { id: target.id, name: target.name }, approval, cancelled_operations: cancelled, helper, removed: ['remote-devices.json entry', `remote/${target.id}/ (configuration and pairing record)`], phone_cleanup: phoneCleanup },
+    return structured({ unpaired: true, device: { id: target.id, name: target.name }, approval, cancelled_operations: cancelled, helper, removed: ['remote-devices.json entry', `remote/${target.id}/ (configuration and pairing record)`, 'saved passcode'], phone_cleanup: phoneCleanup },
       `Removed ${target.name} (${target.id}) from this computer. It no longer appears in list_devices. ${phoneCleanup}`);
   }
 }

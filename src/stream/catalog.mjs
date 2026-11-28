@@ -3,7 +3,7 @@
 import { z } from 'zod';
 
 const CODECS = ['hevc', 'h264', 'jpeg'];
-export const screenTools = new Set(['show_screen', 'screen_open', 'screen_read', 'screen_close', 'screen_keyframe', 'screen_input', 'screen_takeover', 'screen_rtc_config', 'screen_rtc_offer']);
+export const screenTools = new Set(['show_screen', 'screen_open', 'screen_read', 'screen_close', 'screen_keyframe', 'screen_input', 'screen_takeover', 'screen_rtc_config', 'screen_rtc_offer', 'screen_passcode_set', 'screen_passcode_clear']);
 // How long a screen_input waits for the device's input lock before telling the view the agent is busy.
 export const INPUT_WAIT_MS = 1500;
 // A takeover's lease, renewed while the view keeps its stream (reads, WebRTC messages): it lasts
@@ -30,6 +30,8 @@ export const screenDefinitions = [
   ['screen_takeover', 'Take the device from the agent for the screen view, after the person confirmed it: stops the agent\'s work on this device and holds it for the view while the panel stays open. token is the takeover_token of a screen_input that was refused because the agent holds the device; it is used once. Needs approval.', z.object({ stream, token: z.string().min(16).max(128) }), false],
   ['screen_rtc_config', 'Whether a screen stream can use WebRTC, and the ICE servers to use.', z.object({ stream }), true],
   ['screen_rtc_offer', 'Answer the screen view\'s WebRTC offer (complete, without trickle ICE).', z.object({ stream, sdp: z.string().min(1).max(65536) }), false],
+  ['screen_passcode_set', 'Save the iPhone\'s passcode, typed by the person in the screen panel, so enter_passcode can type it on the lock screen later. Stored in plain text on this computer; never shown again.', z.object({ stream, passcode: z.string().min(4).max(128) }), false],
+  ['screen_passcode_clear', 'Remove the passcode saved for the screen panel\'s iPhone.', z.object({ stream }), false],
 ];
 
 // _meta for the PR2 view registry: show_screen opens the panel (LobeHub's side panel), the rest are

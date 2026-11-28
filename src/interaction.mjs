@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { askHuman } from './human.mjs';
 import { screenIdentity } from './screen-identity.mjs';
 import { flagOn } from './element-flags.mjs';
+import { readPasscode } from './passcodes.mjs';
 
 const behavior = JSON.parse(readFileSync(new URL('./data/interaction.json', import.meta.url), 'utf8'));
 import { pause, deadline, checkWork, stopped, remaining } from './work.mjs';
@@ -564,6 +565,11 @@ export async function interaction(ctx, name, args) {
       return { ...typed, submit_sent: true };
     }
     case 'press_key': return ctx.input({ op: 'key', key: args.key, modifiers: args.modifiers ?? [], count: args.count ?? 1 });
+    case 'enter_passcode': {
+      const passcode = await readPasscode(ctx.id);
+      if (!passcode) throw new Error('No passcode is saved for this iPhone, so nothing was entered. Ask the person to save one in the screen panel (show_screen), or to unlock the iPhone themselves.');
+      return ctx.input({ op: 'enter_passcode', passcode });
+    }
     case 'press_button': return ctx.input({ op: 'button', button: args.button });
     case 'hide_keyboard': {
       let hideControl;
