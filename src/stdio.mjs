@@ -6,6 +6,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { createServer } from './tools.mjs';
 import { endpointFile } from './config.mjs';
+import { sanitizeClientName } from './pairing/wireless.mjs';
 import { randomUUID } from 'node:crypto';
 import { version } from './build-info.mjs';
 import { ensureDaemon, runningDaemon, olderRelease, sameDaemon } from './daemon-launch.mjs';
@@ -29,8 +30,9 @@ const send = (path, init, to = endpoint) => {
   headers.set('x-poki-mcp-session', session);
   headers.set('x-poki-mcp-heartbeat-ms', String(heartbeatMs));
   // The real client's own name, once it has initialized this shim: the daemon names its pairing
-  // advertisement after it. Encoded, because a name need not be ASCII.
-  const client = clientName();
+  // advertisement after it. Sanitized first, so the header stays small and the name well-formed
+  // (encodeURIComponent throws on a lone surrogate); encoded, because a name need not be ASCII.
+  const client = sanitizeClientName(clientName());
   if (client) headers.set('x-poki-mcp-client-name', encodeURIComponent(client));
   // The daemon this shim found; another at the same address answers 421.
   if (to.instance) headers.set('x-poki-mcp-instance', to.instance);

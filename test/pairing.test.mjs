@@ -4,6 +4,7 @@ import { mkdir, writeFile, readFile, stat, access, mkdtemp } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { fixture } from './fixture.mjs';
 import { pairingNative as helper } from './support/pairing-native.mjs';
 import { sanitizeClientName } from '../src/pairing/wireless.mjs';
@@ -123,6 +124,9 @@ test('a client name is sanitized for pairing: control characters dropped, whites
   assert.equal(sanitizeClientName('\u0001\u0002'), undefined);
   assert.equal(sanitizeClientName(undefined), undefined);
   assert.equal(sanitizeClientName(42), undefined);
+  // A lone surrogate is not a character: dropped, so the name stays well-formed UTF-16.
+  assert.equal(sanitizeClientName('a\ud800b\udfffc'), 'abc');
+  assert.equal(sanitizeClientName('\ud83d\ude00'), '\ud83d\ude00');
   // 40 times a two-byte character: 31 fit in 63 bytes, the 32nd would not, and no character is cut.
   const cut = sanitizeClientName('é'.repeat(40));
   assert.equal(cut, 'é'.repeat(31));
@@ -168,6 +172,32 @@ test('pairing-name fallbacks: no usable client name is poki-mcp, a long one is c
   assert.equal(explicit.job.host_name, 'Poki Lab');
   await release('accept');
   await until(explicit.job.job, j => j.terminal);
+});
+
+test('a shim whose client name is not well-formed still reaches the daemon', { timeout: 60000 }, async t => {
+  const { f } = await pairingFixture(t);
+  // A lone surrogate survives JSON; the shim must not fail every request when it names the client.
+  const odd = await f.connect('', 'odd\ud800name');
+  t.after(() => odd.close().catch(() => {}));
+  const result = await odd.callTool({ name: 'list_devices', arguments: {} });
+  assert.ok(!result.isError, JSON.stringify(result));
+  assert.equal(result.structuredContent.pairing.host.name, 'oddname');
+});
+
+test('a client connected straight over HTTP is named from its own initialize', { timeout: 60000 }, async t => {
+  const { f } = await pairingFixture(t);
+  const endpoint = JSON.parse(await readFile(join(f.dir, 'state/mcp.json'), 'utf8'));
+  const connect = async (name, session) => {
+    const client = new Client({ name, version: '1' });
+    t.after(() => client.close().catch(() => {}));
+    await client.connect(new StreamableHTTPClientTransport(new URL(endpoint.url), { requestInit: { headers: { Authorization: `Bearer ${endpoint.token}`, 'x-poki-mcp-session': session } } }));
+    return client;
+  };
+  const direct = await connect('direct-http', 'direct-http-session');
+  assert.equal((await direct.callTool({ name: 'list_devices', arguments: {} })).structuredContent.pairing.host.name, 'direct-http');
+  // The shim's own client name is never the advertised one: its session falls back to poki-mcp.
+  const bridge = await connect('poki-mcp-bridge', 'bridge-session');
+  assert.equal((await bridge.callTool({ name: 'list_devices', arguments: {} })).structuredContent.pairing.host.name, 'poki-mcp');
 });
 
 test('the job keeps its states in order', { timeout: 60000 }, async t => {
