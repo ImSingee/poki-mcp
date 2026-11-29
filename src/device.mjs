@@ -13,8 +13,9 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { stateDir, idevice, pokiNative, ocrBinary, noUsbDevice, noUsbmuxd } from './config.mjs';
-import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairingTools, screenTools } from './tools.mjs';
+import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairingTools, screenTools, passcodeTools } from './tools.mjs';
 import { runScreenTool } from './stream/tools.mjs';
+import { runPasscodeTool } from './passcode-tools.mjs';
 import { screens } from './stream/hub.mjs';
 import { platformTool, inventorySimulators, simulatorModels, readSettings, closePlatform } from './platform.mjs';
 import { interaction, promptWarning, readScreen, describeScreen, screenChanged, whatMoved, justReadMs, confirmAfterMs, launchWithinMs, launchPollMs } from './interaction.mjs';
@@ -472,6 +473,7 @@ export class DeviceContext {
   async dispatch(name, original = {}, { direct = false } = {}) {
     if (pairingTools.has(name)) throw new Error('Call pairing tools directly, not from a batch or run_code.');
     if (screenTools.has(name)) throw new Error('The screen tools are for the screen view, not for a batch or run_code.');
+    if (passcodeTools.has(name)) throw new Error('The passcode tools are for the passcode view: call save_passcode directly, not from a batch or run_code.');
     if (sessionTools.has(name)) return this.session.dispatchSession(name, original);
     const schema = stepSchema(name);
     // A tool acting on this device (a batch step or a run_code call included), not a lookup such as
@@ -820,7 +822,7 @@ export class Session {
         return { ...device, remote: undefined, blocked: error.message, action: blockedAction(device, error.message) };
       }
     }));
-    // Whether enter_passcode can unlock it: a passcode the person saved in the screen panel.
+    // Whether enter_passcode can unlock it: a passcode the person saved in the passcode view.
     return Promise.all(described.map(async device => device.kind === 'physical' ? { ...device, passcode_saved: await hasPasscode(device.id) } : device));
   }
   // The id a device argument names: an id, or the exact name of one device. A phone is known by its id
@@ -872,6 +874,8 @@ export class Session {
     // No device keys either: a view's reads must not keep other sessions from taking a lease, and
     // screen_input takes the device's lease and input lock itself.
     if (screenTools.has(name)) return { keys: [], run: () => runScreenTool(this, name, args, { signal: signal(), resolve: query => this.screenTarget(query), approve: target => this.approveTakeover(target) }) };
+    // Nor a passcode call: saving a passcode sends nothing to the phone.
+    if (passcodeTools.has(name)) return { keys: [], run: () => runPasscodeTool(name, args, { resolve: query => this.screenTarget(query) }) };
     if (name === 'run_code') {
       const named = args.devices;
       if (!Array.isArray(named) || !named.length) throw new Error('run_code needs devices: the ids from list_devices the script may use.');
@@ -901,6 +905,7 @@ export class Session {
       dispatch: (tool, toolArgs = {}) => {
         if (pairingTools.has(tool)) throw new Error('Call pairing tools directly, not from run_code.');
         if (screenTools.has(tool)) throw new Error('The screen tools are for the screen view, not for run_code.');
+        if (passcodeTools.has(tool)) throw new Error('The passcode tools are for the passcode view, not for run_code.');
         if (sessionLevel.has(tool)) return this.dispatchSession(tool, toolArgs);
         if (tool === 'start_simulator' && toolArgs.model !== undefined) throw new Error('run_code cannot create a simulator: create it first with start_simulator and name it in devices.');
         const query = tool === 'start_simulator' ? toolArgs.simulator ?? toolArgs.device : toolArgs.device;
@@ -916,8 +921,8 @@ export class Session {
     checkWork();
     if (name === 'poki_mcp_status') {
       const mode = approvalMode();
-      const deviceTools = definitions.filter(([tool]) => !sessionLevel.has(tool) && !managementTools.has(tool) && !pairingTools.has(tool) && !screenTools.has(tool)).length;
-      return text({ update: await updateNotice(), implementation: `Poki MCP ${version}`, ...await buildInfo(), registered_device_tools: deviceTools, management_tools: managementTools.size, pairing_tools: pairingTools.size, screen_tools: screenTools.size, total_tools: definitions.length, devices: (await this.inventory()).length,
+      const deviceTools = definitions.filter(([tool]) => !sessionLevel.has(tool) && !managementTools.has(tool) && !pairingTools.has(tool) && !screenTools.has(tool) && !passcodeTools.has(tool)).length;
+      return text({ update: await updateNotice(), implementation: `Poki MCP ${version}`, ...await buildInfo(), registered_device_tools: deviceTools, management_tools: managementTools.size, pairing_tools: pairingTools.size, screen_tools: screenTools.size, passcode_tools: passcodeTools.size, total_tools: definitions.length, devices: (await this.inventory()).length,
         approval_mode: { allow: 'operator-preapproved', host: 'host', ask: 'ask-human' }[mode], approval_covers: [...approvedTools],
         approval_scope: mode === 'host'
           ? 'Poki shows no dialog. The MCP client decides whether the tools in approval_covers run: they carry destructiveHint/openWorldHint annotations, and a client that runs tools without asking (LobeHub\'s default, for example) runs them unconfirmed. Taps, typing and other input inside apps are not gated.'

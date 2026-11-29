@@ -1,6 +1,7 @@
 // The poki command: poki mcp runs the stdio MCP server, poki doctor checks this host, poki update
-// updates this installation. Modules that read the environment at load time (config.mjs and what
-// imports it) are loaded only after the flags are applied to it.
+// updates this installation, poki passcode saves an iPhone's passcode. Modules that read the
+// environment at load time (config.mjs and what imports it) are loaded only after the flags are
+// applied to it.
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 
@@ -17,6 +18,12 @@ Commands:
               --state-dir DIR        The state directory whose service is reported
             Exits 1 when a required component is missing.
   update    Update this installation.
+  passcode  Save, remove or check an iPhone's passcode on this computer, for a client without
+            MCP Apps (the passcode view, save_passcode, does the same in a client with them).
+              set [--device ID] [--stdin]   Hidden input from a terminal; --stdin reads a pipe
+              clear --device ID             Remove it
+              status                        Which iPhones have one (never the passcode)
+              --state-dir DIR               State directory (POKI_MCP_STATE_DIR)
   help      Show this help.
 
 poki-mcp, the command npx -y <package URL> runs, takes these commands too; with any
@@ -81,6 +88,12 @@ export async function main(argv) {
     switch (command) {
       case 'mcp': return await mcp(args);
       case 'doctor': process.exitCode = await doctorCommand(args); return;
+      case 'passcode': {
+        const { passcodeCommand, PasscodeUsageError } = await import('./passcode-cli.mjs');
+        try { process.exitCode = await passcodeCommand(args); }
+        catch (error) { if (!(error instanceof PasscodeUsageError)) throw error; throw new UsageError(error.message); }
+        return;
+      }
       case 'update': { const { runUpdate } = await import('./update-command.mjs'); process.exitCode = runUpdate(args); return; }
       case undefined: case 'help': case '--help': case '-h': console.log(usage); return;
       default: throw new UsageError(`Unknown command: ${command}.`);

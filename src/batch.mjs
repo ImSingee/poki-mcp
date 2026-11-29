@@ -1,6 +1,6 @@
 import { checkWork, phase, stopped, stoppingReason } from './work.mjs';
 import { managementTools } from './coordination.mjs';
-import { definitions, stepSchema, hostGated, pairingTools, screenTools } from './tools.mjs';
+import { definitions, stepSchema, hostGated, pairingTools, screenTools, passcodeTools } from './tools.mjs';
 import { approvalMode } from './human.mjs';
 import { closestTo } from './interaction.mjs';
 import { flagOn } from './element-flags.mjs';
@@ -22,6 +22,7 @@ export function invalidStep(command, { step = true } = {}) {
   if (managementTools.has(command.tool)) return 'Call device management tools outside a batch.';
   if (pairingTools.has(command.tool)) return 'Call pairing tools outside a batch.';
   if (screenTools.has(command.tool)) return 'The screen tools are for the screen view, not for a batch or run_code.';
+  if (passcodeTools.has(command.tool)) return 'The passcode tools are for the passcode view: call save_passcode directly, not from a batch or run_code.';
   const gated = hostGated(command.tool, approvalMode());
   if (gated) return gated;
   const definition = definitions.find(([name]) => name === command.tool);
