@@ -27,10 +27,9 @@ export CFLAGS="-ffile-prefix-map=$HOME=/builder -ffile-prefix-map=/Volumes=/buil
 export CXXFLAGS="$CFLAGS"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 ./bin/build-native
-cargo build --locked --release --manifest-path native/bridge/Cargo.toml --target-dir build/native-target --example unlock_iphone -j 4
 cargo build --locked --release --manifest-path .deps/idevice/Cargo.toml --target-dir build/idevice-target -p idevice-tools --bin idevice-tools --bin idevice_id -j 4
 ```
 
-The package keeps `idevice-tools` and `idevice_id` in `.deps/idevice/target/release/`, and the unlock helper in `build/native-target/release/examples/`. The other native executables are in `build/`. Node.js, FFmpeg, and npm packages are installed separately as described in the README.
+The package keeps `idevice-tools` and `idevice_id` in `.deps/idevice/target/release/`. The other native executables are in `build/`. Node.js, FFmpeg, and npm packages are installed separately as described in the README.
 
 The package does not embed sharp or libvips binaries. `npm ci` installs the locked upstream packages with their licenses. Keep those licenses when redistributing an installed tree, including the libvips LGPL terms, component notices, and corresponding source requirements. The package retains `third_party/NOTICE.sharp-libvips.md` and the source inventory in `docs/third-party-dependencies.md`.

@@ -1,7 +1,7 @@
 //! The lock screen's passcode entry, recognized in an accessibility tree before the bridge types
-//! a saved passcode there, and the steps that type it. Ported from examples/unlock_iphone.rs,
-//! without its wake/Home press and keypad-coordinate taps: the agent brings up the passcode entry
-//! with the ordinary tools, and every character goes in over the HID keyboard. Nothing is typed
+//! a saved passcode there, and the steps that type it. It presses no wake or Home button and taps no
+//! keypad coordinates: the agent brings up the passcode entry with the ordinary tools, and every
+//! character goes in over the HID keyboard. Nothing is typed
 //! unless SpringBoard alone is in front and its "Enter Passcode" entry is on screen, so the passcode
 //! cannot land in a visible field elsewhere. A passcode field that shows text is refused; a keypad's
 //! dots are not in the tree, so digits typed on it before the call cannot be seen (a documented

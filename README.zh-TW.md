@@ -70,8 +70,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 > **注意：** Poki 操控的是你的真實 iPhone。你讓它傳訊息或付款，它真的會執行。畫面內容會被傳送到你設定的模型服務。敏感工具（安裝 App、開啟連結、剪貼簿）需要核准。有顯示環境時，Poki 透過 `zenity` 對話框詢問。在沒有顯示環境的 Linux 主機上，它以 `host` 模式執行：不跳出對話框，由你的 MCP 用戶端決定。LobeHub 預設不經詢問就執行 MCP 工具（`auto`），所以請在它的連接器設定中把這些工具設為需要核准。見[核准說明](docs/tools.md#approval--clipboard-behavior)。
 
-**Poki Agent。** 獨立終端智能體在 Linux 上同樣可用（`npm ci --prefix agent`，然後 `poki login`），見[執行 Poki Agent](agent/README.md)。唯一的例外是 iMessage 通道：它需要 BlueBubbles 伺服器，而後者本身需要一台 Mac。Telegram 通道則沒有問題。
-
 **無線。** 透過 Tailscale 或區域網路的遠端使用（RemotePairing）已內建於橋接程式、與平台無關。iOS 27+ 的首次配對可以用 `node bin/prepare-remote.mjs --wireless` 無線建立；更早的系統仍走 USB bootstrap。[remote-iphone.md](docs/remote-iphone.md) 中的步驟同樣適用，只需換成本倉庫的狀態目錄。Tailscale 這條路線本身尚未在 Linux 主機上實測——不過同一套 RemotePairing 機制已在這裡透過區域網路驗證（用 iPhone 的區網位址代替 Tailscale 位址），此後在家使用就不再需要傳輸線。
 
 ## 真機驗證情況
@@ -103,7 +101,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 | --- | --- |
 | Linux 移植說明（範圍、與上游的差異） | [LINUX.md](LINUX.md) |
 | 安裝與疑難排解 | [安裝指南](docs/install.md) |
-| Poki Agent 與通道 | [執行 Poki Agent](agent/README.md) |
 | MCP 工具參考 | [工具行為](docs/tools.md) |
 | 環境變數與工作階段 | [設定](docs/configuration.md) |
 | USB 配對、開發者模式與 Wi-Fi | [實體 iPhone 設定](docs/physical-iphone.md) |
@@ -130,6 +127,5 @@ Poki 以 [AGPL-3.0-only 授權](LICENSE)開源。
 ## 致謝
 
 <p align="center">
-  <img src="docs/images/acknowledgments.png" width="860" alt="建構於開源之上：pi、idevice、idb、BlueBubbles、Hermes Agent、MCP SDK、sharp 與 FFmpeg"><br>
-  <sub>開源致謝：<a href="https://github.com/earendil-works/pi">pi</a> | <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/BlueBubblesApp/bluebubbles-server">BlueBubbles</a> | <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
+  <sub>開源致謝：<a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
 </p>

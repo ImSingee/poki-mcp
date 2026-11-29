@@ -70,8 +70,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 > **참고:** Poki는 당신의 실제 iPhone을 조종합니다. 메시지를 보내거나 결제하라고 하면 실제로 실행합니다. 화면 내용은 당신이 설정한 모델 서비스로 전송됩니다. 민감한 도구(앱 설치, URL 열기, 클립보드)는 승인이 필요합니다. 디스플레이가 있으면 Poki가 `zenity` 대화 상자로 묻습니다. 디스플레이가 없는 Linux 호스트에서는 `host` 모드로 실행되어 대화 상자를 띄우지 않고 MCP 클라이언트가 결정합니다. LobeHub는 기본적으로 묻지 않고 MCP 도구를 실행하므로(`auto`), 커넥터 설정에서 이 도구들을 승인 필요로 설정하세요. [승인 안내](docs/tools.md#approval--clipboard-behavior)를 참조하세요.
 
-**Poki Agent.** 독립 터미널 에이전트도 Linux에서 동일하게 동작합니다(`npm ci --prefix agent` 후 `poki login`). [Poki Agent 실행](agent/README.md)을 참조하세요. 유일한 예외는 iMessage 채널인데, BlueBubbles 서버가 필요하고 그 서버 자체에 Mac이 필요합니다. Telegram 채널은 문제없습니다.
-
 **무선.** Tailscale 또는 LAN을 통한 원격 사용(RemotePairing)은 브리지에 내장되어 있으며 플랫폼에 의존하지 않습니다. iOS 27+에서는 첫 페어링을 `node bin/prepare-remote.mjs --wireless`로 무선 생성할 수 있고, 더 오래된 시스템은 계속 USB bootstrap을 사용합니다. [remote-iphone.md](docs/remote-iphone.md)의 절차가 이 저장소의 상태 디렉터리에도 그대로 적용됩니다. Tailscale 경유 경로 자체는 Linux 호스트에서 아직 검증되지 않았지만, 동일한 RemotePairing 메커니즘은 로컬 네트워크를 통해 검증되었습니다(Tailscale 주소 대신 iPhone의 LAN 주소 사용). 이후로는 집에서 케이블이 필요 없습니다.
 
 ## 실물 기기에서 검증됨
@@ -103,7 +101,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 | --- | --- |
 | Linux 포팅 노트(범위, 업스트림과의 차이) | [LINUX.md](LINUX.md) |
 | 설치 및 문제 해결 | [설치 가이드](docs/install.md) |
-| Poki Agent와 채널 | [Poki Agent 실행](agent/README.md) |
 | MCP 도구 참조 | [도구 동작](docs/tools.md) |
 | 환경 변수와 세션 | [구성](docs/configuration.md) |
 | USB 페어링, 개발자 모드, Wi-Fi | [실물 iPhone 설정](docs/physical-iphone.md) |
@@ -130,6 +127,5 @@ Copyright (c) 2026 Joseph Zhou and contributors. 오픈 소스 의존성은 각�
 ## 감사의 글
 
 <p align="center">
-  <img src="docs/images/acknowledgments.png" width="860" alt="오픈 소스 위에 구축됨: pi, idevice, idb, BlueBubbles, Hermes Agent, MCP SDK, sharp, FFmpeg"><br>
-  <sub>오픈 소스 감사: <a href="https://github.com/earendil-works/pi">pi</a> | <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/BlueBubblesApp/bluebubbles-server">BlueBubbles</a> | <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
+  <sub>오픈 소스 감사: <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
 </p>

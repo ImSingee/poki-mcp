@@ -34,10 +34,6 @@ Three files of the screen panel are adapted from [ImSingee/Lody](https://github.
 
 The rest of the screen panel (the native video hub, the daemon's hub, tracks, transcoding and tools) is Poki's own.
 
-## BlueBubbles Server
-
-The optional `bin/setup-channels` command downloads the unmodified [BlueBubbles Server 1.9.12](https://github.com/BlueBubblesApp/bluebubbles-server/releases/tag/v1.9.12) release from BlueBubblesApp. BlueBubbles is licensed under Apache-2.0; its complete upstream license is retained in [docs/licenses/BlueBubbles-LICENSE](docs/licenses/BlueBubbles-LICENSE). Its packaged dependencies retain their respective notices. The installer pins the official release asset's SHA-256 digest and preserves the app bundle, including its third-party notices. The application archive is not stored in this repository.
-
 ## JavaScript packages
 
 The exact installed versions come from `package-lock.json`. These packages provide the MCP server/client transports, image processing and input validation:
@@ -72,7 +68,7 @@ Setup and runtime invoke these separately installed tools. Their versions and bu
 | [Node.js](https://github.com/nodejs/node) | JavaScript runtime, Node.js 24 or newer | MIT and included third-party notices |
 | [npm CLI](https://github.com/npm/cli) | Install locked JavaScript packages and run build scripts | Artistic-2.0 and included dependency notices |
 | [Rust](https://github.com/rust-lang/rust), [Cargo](https://github.com/rust-lang/cargo) | Compile the native bridge and idevice tools | MIT OR Apache-2.0 and included third-party notices |
-| [CPython](https://github.com/python/cpython) | Device discovery and the optional unlock script | PSF-2.0 and included third-party notices |
+| [CPython](https://github.com/python/cpython) | Device discovery | PSF-2.0 and included third-party notices |
 | [FFmpeg](https://github.com/FFmpeg/FFmpeg) | Encode and inspect recordings with `ffmpeg` and `ffprobe` | LGPL-2.1-or-later by default; GPL and other terms depend on the installed build. Run `ffmpeg -L` for that build's terms. |
 | [Git](https://github.com/git/git) | Download and check the pinned idevice checkout during setup | GPL-2.0-only and included third-party notices |
 
@@ -80,7 +76,7 @@ Setup and runtime invoke these separately installed tools. Their versions and bu
 
 This repository contains source code and the retained notices above. Setup downloads npm packages and builds idevice locally. Precompiled dependency bundles and the external tools are not committed here. A binary distribution must also retain the notices and satisfy the terms of the components actually included in that distribution. Poki's AGPL-3.0-only license does not replace any component's license.
 
-The prebuilt macOS package includes the native bridge, OCR and simulator helpers, the unlock helper, and idevice tools. See [idevice release build notes](third_party/idevice-release.md) for the diagnostic-path replacement, reproduction commands, and dependency installation boundary. Rust dependency license texts shipped with the binary package are under `third_party/rust-licenses/`.
+The prebuilt macOS package includes the native bridge, OCR and simulator helpers, and idevice tools. See [idevice release build notes](third_party/idevice-release.md) for the diagnostic-path replacement, reproduction commands, and dependency installation boundary. Rust dependency license texts shipped with the binary package are under `third_party/rust-licenses/`.
 
 ## GitHub CLI update check
 

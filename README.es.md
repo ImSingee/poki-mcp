@@ -70,8 +70,6 @@ Toda herramienta que actúa sobre un dispositivo necesita `device`, un id de `li
 
 > **Nota:** Poki controla tu iPhone real. Si le pides que envíe mensajes o haga pagos, lo hará. El contenido de la pantalla se envía al servicio de modelo que hayas configurado. Las herramientas sensibles (instalar apps, abrir URL, el portapapeles) necesitan aprobación. Con pantalla, Poki pregunta con un diálogo de `zenity`. En un host Linux sin pantalla funciona en modo `host`: no muestra ningún diálogo y decide tu cliente MCP. LobeHub ejecuta las herramientas MCP sin preguntar por defecto (`auto`), así que configura estas herramientas para que requieran aprobación en los ajustes de su conector. Consulta [la aprobación](docs/tools.md#approval--clipboard-behavior).
 
-**Poki Agent.** El agente de terminal independiente funciona igual en Linux (`npm ci --prefix agent` y luego `poki login`); consulta [Ejecutar Poki Agent](agent/README.md). La única excepción es el canal de iMessage: necesita un servidor BlueBubbles, que a su vez requiere un Mac. Telegram funciona.
-
 **Conexión inalámbrica.** El uso remoto mediante Tailscale o la LAN (RemotePairing) está integrado en el puente y es independiente de la plataforma. En iOS 27+ la primera vinculación puede crearse de forma inalámbrica con `node bin/prepare-remote.mjs --wireless`; los sistemas anteriores siguen usando el arranque por USB. Los pasos de [remote-iphone.md](docs/remote-iphone.md) se aplican igual, con el directorio de estado de este repositorio. La ruta de Tailscale en sí aún no está verificada en un anfitrión Linux, pero el mismo mecanismo RemotePairing sí se ha verificado aquí a través de la red local, usando la dirección LAN del iPhone en lugar de una de Tailscale; a partir de ahí, en casa ya no hace falta el cable.
 
 ## Verificado en hardware real
@@ -103,7 +101,6 @@ Anfitrión: Arch Linux (x86_64), usbmuxd 1.1.1, Node.js 24.22, pymobiledevice3 1
 | --- | --- |
 | Notas de la adaptación a Linux (alcance, diferencias con el original) | [LINUX.md](LINUX.md) |
 | Instalación y solución de problemas | [Guía de instalación](docs/install.md) |
-| Poki Agent y canales | [Ejecutar Poki Agent](agent/README.md) |
 | Referencia de herramientas MCP | [Comportamiento de las herramientas](docs/tools.md) |
 | Variables de entorno y sesiones | [Configuración](docs/configuration.md) |
 | Emparejamiento USB, Modo de desarrollador y Wi-Fi | [Configuración de un iPhone físico](docs/physical-iphone.md) |
@@ -130,6 +127,5 @@ Copyright (c) 2026 Joseph Zhou y colaboradores. Las dependencias de código abie
 ## Agradecimientos
 
 <p align="center">
-  <img src="docs/images/acknowledgments.png" width="860" alt="Construido sobre código abierto: pi, idevice, idb, BlueBubbles, Hermes Agent, MCP SDK, sharp y FFmpeg"><br>
-  <sub>Agradecimientos de código abierto: <a href="https://github.com/earendil-works/pi">pi</a> | <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/BlueBubblesApp/bluebubbles-server">BlueBubbles</a> | <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
+  <sub>Agradecimientos de código abierto: <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
 </p>

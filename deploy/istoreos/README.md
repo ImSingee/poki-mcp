@@ -1,6 +1,6 @@
 # Poki on iStoreOS (aarch64, Docker)
 
-Runs the MCP daemon — and optionally the Telegram channel — on an iStoreOS router so the iPhone can be driven without a Mac staying awake. The phone is reached over Wi-Fi with RemotePairing; the USB path is optional.
+Runs the MCP daemon on an iStoreOS router so the iPhone can be driven without a Mac staying awake. The phone is reached over Wi-Fi with RemotePairing; the USB path is optional.
 
 Measured on an EasePi A2 (RK3568, 4 GB RAM, no swap), iStoreOS 25.12.6, Docker 29.6.1.
 
@@ -88,7 +88,7 @@ The script generates a bearer token into `$BASE_DIR/token` (0600), writes the co
 
 The token is fixed across restarts through `POKI_MCP_TOKEN`; otherwise the daemon generates a fresh one every launch and every client breaks. To rotate it, delete `$BASE_DIR/token` and rerun `run-poki.sh`, then update the clients.
 
-The daemon listens on the router's `br-lan` address and on `127.0.0.1`. The loopback listener is not optional: `src/stdio.mjs` accepts a `127.0.0.1` endpoint only, and the agent, `bin/call.mjs` and the pairing helper all reach the daemon through it. `mcp.json` therefore always records the loopback URL, and the LAN address is for other machines.
+The daemon listens on the router's `br-lan` address and on `127.0.0.1`. The loopback listener is not optional: `src/stdio.mjs` accepts a `127.0.0.1` endpoint only, and a local MCP client, `bin/call.mjs` and the pairing helper all reach the daemon through it. `mcp.json` therefore always records the loopback URL, and the LAN address is for other machines.
 
 Configuration goes through these environment variables of `src/daemon.mjs`. The two columns are different: the daemon's defaults apply when a variable is unset, and `run-poki.sh` sets them explicitly for a router.
 
@@ -163,49 +163,6 @@ A host path such as `/mnt/data/poki/state/...` makes the helper exit immediately
 
 Settings → Privacy & Security → Developer Mode → **Enable UI Automation**. Without it the accessibility tree is empty: `take_screenshot` still works but returns `structure_source: null`, and `list_apps` fails with `service not found`. This is not a transport limit.
 
-## 5. Optional: Telegram channel
-
-From `deploy/istoreos`:
-
-```sh
-mkdir -p /mnt/data/poki/telegram
-cp telegram.json.example /mnt/data/poki/telegram/telegram.json   # then edit device and auth
-(umask 077; read -rs TOKEN; printf '%s' "$TOKEN" > /mnt/data/poki/telegram-token)   # paste the bot token
-docker run --rm -v /mnt/data/poki/src:/app -w /app/agent poki:linux npm ci --no-audit --no-fund
-sh start-telegram.sh --check
-sh start-telegram.sh
-```
-
-`telegram.json.example` contains only the keys the worker accepts: `device`, `auth`, `allowedUsers`. It leaves `model` out on purpose, so the agent's own default applies. This branch does not add model providers: the worker and `agent/model-config.mjs` support the OpenAI configurations that ship with the agent today. Running something else on the router takes a separate patch, which belongs in its own change rather than here.
-
-`start-telegram.sh` writes the bot token into `$BASE_DIR/telegram/telegram.env` (0600) and passes it with `--env-file`. As above, that keeps it off the command line, not out of `docker inspect`.
-
-**Model credentials.** The container is not your Mac: nothing in your shell reaches it. Pick one of these before the first message, or the task fails with "Set OPENAI_API_KEY in your environment":
-
-**API key.** `"auth": "api-key"` reads `OPENAI_API_KEY`:
-
-```sh
-# read without echoing, so the key is not in shell history and the file is never 0644
-(umask 077; read -rs KEY; printf '%s' "$KEY" > /mnt/data/poki/openai-key)
-```
-
-`start-telegram.sh` copies that file into the env file on every start.
-
-**ChatGPT sign-in.** `"auth": "chatgpt"` reads a credentials file instead. Sign in with a browser anywhere, into a path of its own rather than the one your Mac uses day to day:
-
-```sh
-POKI_AGENT_AUTH_FILE=/tmp/router-auth.json poki login --auth chatgpt
-install -m 600 /tmp/router-auth.json /mnt/data/poki/telegram/auth.json && rm /tmp/router-auth.json
-```
-
-On the router that file is `$BASE_DIR/telegram/auth.json`, and it appears in the container as `/tg/auth.json`, because `$CONF_DIR` is already mounted at `/tg`. It is not mounted separately and it must stay writable: the agent refreshes its access token and writes the file back, so a read-only mount turns the next refresh into `Credential store modify failed` and every task after it fails.
-
-Do not point the container at your Mac's own `~/.pi/agent/auth.json` and keep using that Mac for tasks. One sign-in copied to two machines holds one refresh token, and the first refresh on either side invalidates the other.
-
-The worker talks to the daemon through `src/stdio.mjs`, which reads the loopback endpoint from `/state/mcp.json`, so `--network host` matters. Copy the model configuration from `~/.config/poki-agent` into `$BASE_DIR/agent-config` and mount it at `/root/.config/poki-agent`; set `HOME=/root` or the agent will not find it.
-
-The bot must not have a webhook — the worker polls and refuses to start otherwise. `getUpdates` returns nothing until the owner sends the bot a message, so configure `allowedUsers` after that first message.
-
 ## What works over RemotePairing
 
 Available: screenshots, accessibility tree, foreground app, taps and gestures, keyboard input, `launch_app`, `list_apps`, device info, tunnel reconnect.
@@ -219,5 +176,4 @@ Rejected by design: `install_app`, `uninstall_app`, `terminate_app`, clipboard t
 | `deadline has elapsed` on every call | A stale `poki-native --remote-server` from an earlier run holds the phone. `pkill -f "poki-native --remote-server"` and remove `/tmp/poki-remote-*/​*.sock`. |
 | `Pair verify failed` | The configured host is a different device. Find the right IP with `dns-sd -B _remotepairing._tcp`; do not trust ARP, iPhones rotate their Wi-Fi MAC. |
 | `service not found` | UI Automation is off, or the phone is locked. |
-| `A message worker already owns this state directory` | The lock records a PID that a new container reused. `start-telegram.sh` removes it before starting. |
 | `spawn python3 ENOENT` | The image is missing `python3`; `native/devices.py` needs it. |

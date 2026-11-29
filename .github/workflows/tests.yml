@@ -42,9 +42,6 @@ jobs:
           export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$HOME=/builder -ffile-prefix-map=/Volumes=/build"
           cargo test --locked --release --manifest-path native/bridge/Cargo.toml --target-dir build/native-target
 
-      - name: Install Poki Agent dependencies
-        run: npm ci --prefix agent
-
       # The MCP Apps views are tested in Chromium inside a mock host
       # (test/pairing-view.test.mjs).
       - name: Install Chromium for the view tests

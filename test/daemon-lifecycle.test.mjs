@@ -314,8 +314,8 @@ test('a session whose client runs in another PID namespace keeps its lease when 
   const endpoint = await endpointOf(f);
   const http = (session, headers = {}) => { const client = new Client({ name: 'http', version: '1' }); t.after(() => client.close()); return client.connect(new StreamableHTTPClientTransport(new URL(endpoint.url), { requestInit: { headers: { Authorization: `Bearer ${endpoint.token}`, 'x-poki-mcp-session': session, ...headers } } })).then(() => client); };
   // A pid no process here has, as a client in another container would send it.
-  const telegram = await http('telegram-task', { 'x-poki-mcp-client-pid': '3999999' });
-  const lease = await telegram.callTool({ name: 'acquire_device', arguments: { device: 'fixture-phone', ttl_seconds: 60 } });
+  const container = await http('container-task', { 'x-poki-mcp-client-pid': '3999999' });
+  const lease = await container.callTool({ name: 'acquire_device', arguments: { device: 'fixture-phone', ttl_seconds: 60 } });
   assert.ok(!lease.isError, lease.content?.[0]?.text);
   const other = await http('other-task');
   const refusedBefore = await other.callTool({ name: 'acquire_device', arguments: { device: 'fixture-phone' } });
@@ -372,7 +372,8 @@ test('a call that cannot start the service because of a held lock names that loc
 });
 
 // The daemon a shim starts outlives that client and serves every other one, so the client's secrets
-// stay with the client. Its helpers inherit its environment, which shows what it got.
+// stay with the client. Its helpers inherit its environment, which shows what it got. POKI_IPHONE_PASSCODE
+// stands for a passcode a user may still export from the removed Poki Agent: the PASSCODE word alone keeps it out.
 test('a service a shim starts does not take the client\'s secrets', { timeout: 30000 }, async t => {
   const f = await fixture(t, { daemon: false, extraEnv: () => ({ POKI_IPHONE_PASSCODE: '123456', OPENAI_API_KEY: 'sk-test-fixture', POKI_MCP_TOKEN: 'x'.repeat(40), FIXTURE_LOG_ENV: '1' }) });
   await status(f.a);

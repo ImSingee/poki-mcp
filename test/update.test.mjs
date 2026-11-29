@@ -21,14 +21,9 @@ async function cli(dir, args, env = {}) {
   try { return { code: 0, ...await exec(join(dir, 'bin/poki'), args, { cwd: dir, env: { ...process.env, POKI_MCP_STATE_DIR: join(dir, 'state'), ...env } }) }; }
   catch (error) { return { code: error.code, stdout: error.stdout, stderr: error.stderr }; }
 }
-async function copyCLI(dir) {
-  await cp(join(root, 'bin'), join(dir, 'bin'), { recursive: true });
-  await mkdir(join(dir, 'agent'), { recursive: true });
-  for (const file of ['poki.mjs', 'poki-client.mjs', 'model-config.mjs']) await cp(join(root, 'agent', file), join(dir, 'agent', file));
-  await symlink(join(root, 'agent/node_modules'), join(dir, 'agent/node_modules'));
-}
+const copyCLI = dir => cp(join(root, 'bin'), join(dir, 'bin'), { recursive: true });
 
-test('MCP and CLI expose releases, honor opt-out and stay quiet offline', async t => {
+test('poki_mcp_status exposes releases, honors opt-out and stays quiet offline', async t => {
   for (const scenario of ['older', 'equal', 'newer', 'disabled', 'offline', 'cached', 'default']) await t.test(scenario, async t => {
     const f = await fixture(t, { beforeStart: async dir => {
       const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
@@ -38,7 +33,6 @@ test('MCP and CLI expose releases, honor opt-out and stay quiet offline', async 
       if (scenario === 'cached') await writeFile(join(dir, 'state/update-check.json'), JSON.stringify({ checkedAt: Date.now(), release }));
       const daemon = join(dir, 'src/daemon.mjs');
       await writeFile(daemon, `${scenario === 'default' ? '' : `process.env.POKI_NO_UPDATE_CHECK = '${scenario === 'disabled' ? '1' : ''}';\n`}const originalFetch = globalThis.fetch;\nglobalThis.fetch = async (url, options) => {\n const answers = ${JSON.stringify(github)};\n if (!(String(url) in answers)) return originalFetch(url, options);\n await (await import('node:fs/promises')).appendFile(${JSON.stringify(join(dir, 'release-requests'))}, 'request\\n');\n if (options.headers.Authorization || options.headers.authorization) throw Error('Release request must be anonymous');\n ${['offline', 'cached', 'disabled'].includes(scenario) ? "throw Error('Synthetic offline network');" : 'return new Response(JSON.stringify(answers[String(url)]), { status: 200 });'}\n};\n` + await readFile(daemon, 'utf8'));
-      await copyCLI(dir);
     } });
     const result = value(await f.call('poki_mcp_status'));
     const visible = ['older', 'cached'].includes(scenario);
@@ -46,16 +40,29 @@ test('MCP and CLI expose releases, honor opt-out and stay quiet offline', async 
     else assert.equal(result.update, undefined);
     if (['cached', 'disabled', 'default'].includes(scenario)) await assert.rejects(readFile(join(f.dir, 'release-requests')), { code: 'ENOENT' });
     if (scenario === 'offline') assert.equal(JSON.parse(await readFile(join(f.dir, 'state/update-check.json'), 'utf8')).release, null);
-    const status = await cli(f.dir, ['status'], { ...f.env, POKI_AGENT_AUTH: 'api-key', OPENAI_API_KEY: '', POKI_NO_UPDATE_CHECK: scenario === 'disabled' ? '1' : '' });
-    assert.equal(status.code, 0, status.stderr);
-    if (visible) assert.match(status.stdout, /Poki 0\.2\.0 available[\s\S]*Updates are now available\.[\s\S]*releases\/tag\/v0\.2\.0[\s\S]*poki update/);
-    else assert.doesNotMatch(status.stdout, /available|poki update/);
-    t.diagnostic(`$ node bin/call.mjs poki_mcp_status (${scenario}, synthetic release/device)\n${JSON.stringify(result)}\n$ poki status\n${status.stdout}`);
-    if (scenario === 'older') {
-      const disabled = await cli(f.dir, ['status'], { ...f.env, POKI_AGENT_AUTH: 'api-key', POKI_NO_UPDATE_CHECK: '1' });
-      assert.doesNotMatch(disabled.stdout, /poki update/);
-    }
+    t.diagnostic(`$ node bin/call.mjs poki_mcp_status (${scenario}, synthetic release/device)\n${JSON.stringify(result)}`);
   });
+});
+
+// The standalone Poki Agent is gone: update is the one command bin/poki still runs, and every other
+// invocation says so instead of starting an agent.
+test('poki runs only update and points every other command to Poki MCP', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poki-cli-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await copyCLI(dir);
+  await cp(join(root, 'src'), join(dir, 'src'), { recursive: true });
+  for (const args of [[], ['status'], ['login'], ['telegram'], ['open Settings']]) {
+    const result = await cli(dir, args);
+    assert.equal(result.code, 1, `poki ${args.join(' ')}`);
+    assert.match(result.stderr, /standalone Poki Agent was removed[\s\S]*src\/stdio\.mjs[\s\S]*poki update/);
+    assert.equal(result.stdout, '');
+  }
+  const help = await cli(dir, ['--help']);
+  assert.equal(help.code, 0); assert.match(help.stdout, /only Poki MCP[\s\S]*poki update/);
+  const usage = await cli(dir, ['update', '--help']);
+  assert.equal(usage.code, 0, usage.stderr); assert.match(usage.stdout, /^Usage: poki update/);
+  const extra = await cli(dir, ['update', 'now']);
+  assert.equal(extra.code, 1); assert.match(extra.stdout, /^Usage: poki update/);
 });
 
 // The default branch is whatever origin names: upstream Poki uses main, this fork master.
@@ -67,13 +74,12 @@ for (const defaultBranch of ['main', 'master']) test(`poki update fast-forwards 
   await cp(join(root, 'src'), join(upstream, 'src'), { recursive: true });
   await cp(join(root, 'package.json'), join(upstream, 'package.json'));
   await copyCLI(upstream);
-  await writeFile(join(upstream, '.gitignore'), 'node_modules\nagent/node_modules\nbuild/\n.env\n');
+  await writeFile(join(upstream, '.gitignore'), 'node_modules\nbuild/\n.env\n');
   await writeFile(join(upstream, 'bin/setup'), '#!/bin/sh\nset -eu\nmkdir -p build\nnode -p "JSON.parse(require(\'fs\').readFileSync(\'package.json\')).version" > build/version\n', { mode: 0o755 });
   const git = (cwd, ...args) => exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd });
   await git(upstream, 'init', '-b', defaultBranch);
   await git(upstream, 'add', '.'); await git(upstream, 'commit', '-m', 'fixture baseline');
   await git(dir, 'clone', upstream, installed);
-  await symlink(join(root, 'agent/node_modules'), join(installed, 'agent/node_modules'));
   await symlink(join(root, 'node_modules'), join(installed, 'node_modules'));
   const pkg = JSON.parse(await readFile(join(upstream, 'package.json'), 'utf8')); pkg.version = '0.2.0';
   await writeFile(join(upstream, 'package.json'), JSON.stringify(pkg));
@@ -128,6 +134,6 @@ for (const defaultBranch of ['main', 'master']) test(`poki update fast-forwards 
   await mkdir(packaged); await cp(join(installed, 'src'), join(packaged, 'src'), { recursive: true });
   await cp(join(installed, 'package.json'), join(packaged, 'package.json')); await copyCLI(packaged);
   const download = await cli(packaged, ['update']);
-  assert.equal(download.code, 0, download.stderr); assert.match(download.stdout, /tagged vX\.Y\.Z[\s\S]*https:\/\/github.com\/ImSingee\/poki-mcp\/releases\n/); assert.doesNotMatch(download.stdout, /releases\/latest/);
+  assert.equal(download.code, 0, download.stderr); assert.match(download.stdout, /tagged vX\.Y\.Z[\s\S]*https:\/\/github.com\/ImSingee\/poki-mcp\/releases\n/); assert.doesNotMatch(download.stdout, /agent/i); assert.doesNotMatch(download.stdout, /releases\/latest/);
   t.diagnostic(`$ poki update (prebuilt package)\n${download.stdout}`);
 });
