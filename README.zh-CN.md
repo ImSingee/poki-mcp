@@ -68,7 +68,7 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 每个设备工具都需要 `device`，即 `list_devices` 返回的 id。0.2.0 版本改变了工具接口，见 [0.2.0 中的不兼容变更](docs/tools.md#breaking-changes-in-020)。
 
-> **注意：** Poki 操控的是你的真实 iPhone。你让它发消息或付款，它真会执行。屏幕内容会被发送到你配置的模型服务。敏感工具（安装应用、打开链接、剪贴板）需要批准。有显示环境时，Poki 通过 `zenity` 对话框询问。在没有显示环境的 Linux 主机上，它以 `host` 模式运行：不弹对话框，由你的 MCP 客户端决定。LobeHub 默认不经询问就运行 MCP 工具（`auto`），所以请在它的连接器设置里把这些工具设为需要批准。见[批准说明](docs/tools.md#approval--clipboard-behavior)。
+> **注意：** Poki 操控的是你的真实 iPhone。你让它发消息或付款，它真会执行。屏幕内容会被发送到你配置的模型服务。敏感工具（安装应用、打开链接、剪贴板）需要批准。Poki 不在它所在的主机上弹对话框：你的 MCP 客户端支持 MCP elicitation 时，Poki 通过该客户端询问你；不支持时以 `host` 模式运行，由你的 MCP 客户端决定。LobeHub 默认不经询问就运行 MCP 工具（`auto`），它的 `lh connect` 也还不支持 elicitation，所以请在它的连接器设置里把这些工具设为需要批准。见[批准说明](docs/tools.md#approval--clipboard-behavior)。
 
 **无线。** 通过 Tailscale 或局域网的远程使用（RemotePairing）已内建于桥接程序、与平台无关。iOS 27+ 的首次配对可以用 `node bin/prepare-remote.mjs --wireless` 无线创建；更早的系统仍走 USB bootstrap。[remote-iphone.md](docs/remote-iphone.md) 中的步骤同样适用，只需换成本仓库的状态目录。Tailscale 这条路线本身尚未在 Linux 主机上实测——不过同一套 RemotePairing 机制已在这里通过局域网验证（用 iPhone 的局域网地址代替 Tailscale 地址），此后在家使用就不再需要数据线。
 
@@ -84,7 +84,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 | `take_screenshot`（无损设备截图） | 可用 |
 | `tap`、`swipe`、`press_key` | 可用 |
 | `type_text`（带校验的文本输入，完成后恢复原剪贴板） | 可用 |
-| 通过 `zenity` 的批准对话框 | 可用 |
 | 局域网无线操控（RemotePairing 到局域网 IP） | 可用 |
 | `npm test` | 每个测试文件单独运行均通过；说明见 [LINUX.md](LINUX.md) |
 

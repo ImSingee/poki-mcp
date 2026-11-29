@@ -120,11 +120,12 @@ Every device tool needs `device`, an id from `list_devices`. Version
 > **Note:** Poki controls your real iPhone. If you ask it to send
 > messages or make payments, it will. Screen contents are sent to your
 > configured model service. Sensitive tools (installing apps, opening
-> URLs, the clipboard) need approval. With a display, Poki asks through
-> a `zenity` dialog. On a Linux host without a display it runs in
-> `host` mode: it shows no dialog, and your MCP client decides.
-> LobeHub runs MCP tools without asking by default (`auto`), so set
-> these tools to require approval in its connector settings. See
+> URLs, the clipboard) need approval. Poki shows no dialog on its host:
+> when your MCP client supports MCP elicitation, Poki asks you through
+> it; otherwise it runs in `host` mode, and your MCP client decides.
+> LobeHub runs MCP tools without asking by default (`auto`), and its
+> `lh connect` does not handle elicitation yet, so set these tools to
+> require approval in its connector settings. See
 > [approval](docs/tools.md#approval--clipboard-behavior).
 
 **Wireless.** Remote use over Tailscale or the LAN (RemotePairing) is
@@ -152,7 +153,6 @@ pymobiledevice3 11.50. Device: iPhone18,4 running iOS 27.0.1 over USB.
 | `tap`, `swipe`, `press_key` | works |
 | `type_text` (verified text input, clipboard restored afterwards) | works |
 | Screenshot prompt check (OCR via tesseract) | works |
-| Approval dialog via `zenity` | works |
 | Wireless control over the LAN (RemotePairing to the LAN IP) | works |
 | `npm test` | every test file passes on its own; see the note in [LINUX.md](LINUX.md) |
 

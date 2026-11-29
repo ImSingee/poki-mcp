@@ -140,8 +140,8 @@ async function lockHolder() {
 // POKI_DAEMON_ENV names further variables to pass, comma-separated, except those that must never
 // reach it (refusedExtra).
 const systemEnv = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LANGUAGE', 'TZ',
-  // Dialogs (ask approval mode), Xcode, usbmuxd, certificates and proxies.
-  'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'DEVELOPER_DIR', 'USBMUXD_SOCKET_ADDRESS',
+  // Xcode, usbmuxd, certificates and proxies.
+  'DEVELOPER_DIR', 'USBMUXD_SOCKET_ADDRESS',
   'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_ENV_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
   // OCR (build/ocr runs tesseract) and the pinned device tool.
   'TESSDATA_PREFIX', 'IDEVICE_TOOLS']);
@@ -149,7 +149,7 @@ const systemEnv = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR',
 // against src/ and native/). Not POKI_MCP_TOKEN (an automatic daemon makes its own), and
 // not POKI_PARENT_PID or POKI_MCP_SESSION, which belong to the shim's own client.
 export const daemonSettings = new Set(['POKI_ALLOW_PLAINTEXT_BIND', 'POKI_BIND_HOST', 'POKI_BUILD_COMMIT', 'POKI_CUA_ACTION_CAP_MS', 'POKI_CUA_BACKEND',
-  'POKI_CUA_TREE_MS', 'POKI_DAEMON_IDLE_EXIT_MS', 'POKI_DDI_DIR', 'POKI_HOST_ALLOW', 'POKI_INPUT_LOCK_WAIT_MS', 'POKI_MAX_CONCURRENT_READS', 'POKI_MCP_APPROVAL_MODE',
+  'POKI_CUA_TREE_MS', 'POKI_DAEMON_IDLE_EXIT_MS', 'POKI_DDI_DIR', 'POKI_HOST_ALLOW', 'POKI_INPUT_LOCK_WAIT_MS', 'POKI_MAX_CONCURRENT_READS', 'POKI_MCP_APPROVAL_TIMEOUT_MS',
   'POKI_MCP_CALL_LOG', 'POKI_MCP_NATIVE_TRACE', 'POKI_MCP_STATE_DIR', 'POKI_MCP_TOOLS', 'POKI_NATIVE', 'POKI_NO_UPDATE_CHECK', 'POKI_PYMOBILEDEVICE3',
   'POKI_TLS_CERT', 'POKI_TLS_KEY', 'POKI_TOOL_PROFILE', 'POKI_WDA_URL',
   // Read by build/ocr and poki-native.
@@ -160,8 +160,10 @@ export const daemonSettings = new Set(['POKI_ALLOW_PLAINTEXT_BIND', 'POKI_BIND_H
   'POKI_SCREEN_READ_MAX_BYTES', 'POKI_SCREEN_READ_MAX_FRAMES', 'POKI_SCREEN_H264_BITRATE', 'POKI_SCREEN_RTC', 'POKI_SCREEN_IDLE_MINUTES', 'POKI_SCREEN_JPEG_FPS',
   'POKI_STUN_URL', 'POKI_RTC_ADDRESSES', 'POKI_TURN_URL', 'POKI_TURN_SECRET', 'POKI_TURN_TTL_SECONDS']);
 // Never passed, even when POKI_DAEMON_ENV names them: the client's secrets and the shim's own
-// variables (POKI_PARENT_PID would make the detached daemon stop on its parent check).
-const shimOnly = new Set(['POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_DAEMON_ENV', 'POKI_MCP_AUTOSTART', 'POKI_MCP_HEARTBEAT_MS']);
+// variables (POKI_PARENT_PID would make the detached daemon stop on its parent check). A shim's
+// POKI_MCP_APPROVAL_MODE is its own session's: the shim sends it with every request, and the service
+// it starts, which serves every client, does not take it as a mode for all of them.
+const shimOnly = new Set(['POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_DAEMON_ENV', 'POKI_MCP_AUTOSTART', 'POKI_MCP_HEARTBEAT_MS', 'POKI_MCP_APPROVAL_MODE']);
 // A secret is named by one of its _-separated words (OPENAI_API_KEY, POKI_TURN_SECRET), not by a part of
 // one (KEYBOARD_LAYOUT).
 const secretWords = new Set(['KEY', 'APIKEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PASSCODE', 'CREDENTIAL', 'CREDENTIALS']);

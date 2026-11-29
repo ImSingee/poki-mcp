@@ -398,7 +398,7 @@ test('every POKI_ setting the service or its native helpers read reaches a servi
   assert.ok(native.some(file => file.endsWith('ocr.rs')), 'the native sources were scanned');
   for (const file of native) for (const [, name] of (await readFile(file, 'utf8')).matchAll(/"(POKI_[A-Z0-9_]+)"/g)) read.add(name);
   assert.ok(read.has('POKI_OCR_LANGS') && read.has('POKI_TYPE_KEY_MS'));
-  const shimOnly = new Set(['POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_MCP_HEARTBEAT_MS', 'POKI_MCP_AUTOSTART', 'POKI_DAEMON_ENV']);
+  const shimOnly = new Set(['POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_MCP_HEARTBEAT_MS', 'POKI_MCP_AUTOSTART', 'POKI_DAEMON_ENV', 'POKI_MCP_APPROVAL_MODE']);
   assert.deepEqual([...read].filter(name => !shimOnly.has(name) && !daemonSettings.has(name)), []);
 });
 

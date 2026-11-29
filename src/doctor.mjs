@@ -18,7 +18,6 @@ const hints = {
   zip: 'Install zip and unzip (Arch: sudo pacman -S zip unzip; Debian/Ubuntu: sudo apt install zip unzip).',
   usbmuxd: linux ? 'Install and start usbmuxd (Arch: sudo pacman -S usbmuxd; Debian/Ubuntu: sudo apt install usbmuxd), then connect the iPhone by cable.' : 'usbmuxd is part of macOS; connect the iPhone by cable and check that Finder shows it.',
   tesseract: 'Install tesseract with the chi_sim, eng and jpn language data (Arch: sudo pacman -S tesseract tesseract-data-chi_sim tesseract-data-eng tesseract-data-jpn; Debian/Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-jpn).',
-  zenity: 'Install zenity (Arch: sudo pacman -S zenity; Debian/Ubuntu: sudo apt install zenity) on a host with a desktop session, or run poki mcp --approval-mode host to let the MCP client approve sensitive tools.',
   pymobiledevice3: 'Install pymobiledevice3 (pipx install pymobiledevice3, or pip install pymobiledevice3), or point POKI_PYMOBILEDEVICE3 at it.',
   mdns: 'Install avahi and nss-mdns, start avahi-daemon and add mdns4_minimal to the hosts line of /etc/nsswitch.conf (Arch: sudo pacman -S avahi nss-mdns; Debian/Ubuntu: sudo apt install avahi-daemon libnss-mdns). An IP address works without them.',
   xcode: 'Install the full Xcode from the App Store, open it once, then run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -runFirstLaunch',
@@ -109,14 +108,6 @@ async function tesseractCheck(env) {
   return missing.length ? absent(check, `${path} lacks the language data ${missing.join(', ')}.`, hints.tesseract) : present(check, `${path} with ${wanted.join(', ')}`);
 }
 
-async function zenityCheck(env) {
-  const check = item('zenity', 'zenity and a display', false, 'approval dialogs for sensitive tools in ask mode');
-  const path = await findCommand('zenity', env);
-  if (!path) return absent(check, 'zenity is not on PATH.', hints.zenity);
-  if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return absent(check, `${path} is installed, but neither DISPLAY nor WAYLAND_DISPLAY is set, so no dialog can open.`, hints.zenity);
-  return present(check, path);
-}
-
 async function mdnsCheck() {
   const check = item('mdns', 'avahi and nss-mdns', false, 'RemotePairing hosts given as .local names');
   const nsswitch = await readFile('/etc/nsswitch.conf', 'utf8').catch(() => '');
@@ -185,7 +176,6 @@ export async function doctor({ env = process.env } = {}) {
   checks.push(await usbmuxdCheck(native));
   if (linux) {
     checks.push(await tesseractCheck(env));
-    checks.push(await zenityCheck(env));
     checks.push(await commandCheck(item('pymobiledevice3', 'pymobiledevice3', false, 'iPhones by USB on Linux: the one-time developer disk image installation (bin/prepare-device.mjs), terminate_app, crash logs and app container export'), env.POKI_PYMOBILEDEVICE3 || 'pymobiledevice3', hints.pymobiledevice3, env));
     checks.push(await mdnsCheck());
   }

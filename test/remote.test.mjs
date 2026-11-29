@@ -5,22 +5,12 @@ import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
 import { usbInventory } from './support/usb-inventory.mjs';
 
+// The person approves through the MCP client (elicitation); Poki shows no dialog of its own.
 test('Remote clipboard reads use the paired tunnel only after approval', async t => {
   const sample = 'https://example.invalid/article';
   const f = await fixture(t, { beforeStart: async dir => {
     await mkdir(join(dir, 'state'));
     await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
-    await writeFile(join(dir, 'bin/osascript'), `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-const state = JSON.parse(readFileSync(process.env.FIXTURE_STATE, 'utf8'));
-console.log(state.approveClipboard ? 'done' : 'cancelled');
-`, { mode: 0o755 });
-    // On Linux the approval dialog is zenity, which answers by its exit status.
-    await writeFile(join(dir, 'bin/zenity'), `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-const state = JSON.parse(readFileSync(process.env.FIXTURE_STATE, 'utf8'));
-process.exit(state.approveClipboard ? 0 : 1);
-`, { mode: 0o755 });
     await writeFile(join(dir, 'build/simulator'), `#!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 const request = JSON.parse(readFileSync(0, 'utf8'));
@@ -49,24 +39,27 @@ server.listen(process.argv[4], () => console.log(JSON.stringify({ready:true})));
 `, { mode: 0o755 });
   }});
   const args = { device: 'remote-phone' };
+  let approve = false;
+  const client = await f.connect(undefined, 'approver', { elicitation: async () => approve ? { action: 'accept', content: { confirm: true } } : { action: 'decline' } });
   try {
-    const denied = await f.call('get_clipboard', args);
+    const denied = await client.call('get_clipboard', args);
     assert.equal(denied.isError, true);
     assert.equal(value(denied).executed, false);
     const clipboardCalls = async () => (await f.events()).filter(e => e.op === 'pasteboard').map(e => e.action);
     assert.deepEqual(await clipboardCalls(), []);
-    await f.set({ approveClipboard: true });
-    const allowed = await f.call('get_clipboard', args);
+    approve = true;
+    const allowed = await client.call('get_clipboard', args);
     assert.ok(!allowed.isError, JSON.stringify(allowed));
     assert.deepEqual(value(allowed), {
       text: sample, contains_image: true, types: ['public.utf8-plain-text', 'public.png'],
-      approval: { mode: 'ask-human', approved_by: 'human' },
+      approval: { mode: 'ask-human', approved_by: 'human', asked_through: 'mcp-elicitation' },
     });
-    const write = await f.call('set_clipboard', { ...args, text: 'fixture' });
+    const write = await client.call('set_clipboard', { ...args, text: 'fixture' });
     assert.equal(write.isError, true);
     assert.match(JSON.stringify(write), /unavailable over RemotePairing/);
     assert.deepEqual(await clipboardCalls(), ['get', 'items']);
     assert.ok(!(await f.events()).some(e => e.args?.includes('pasteboard')), 'no local pasteboard fallback');
+    assert.ok(!(await f.events()).some(e => e.dialog), 'no dialog program ran');
   } finally {
     await f.call('disconnect_device', args);
   }

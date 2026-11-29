@@ -68,7 +68,7 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 Toda herramienta que actúa sobre un dispositivo necesita `device`, un id de `list_devices`. La versión 0.2.0 cambió la interfaz de las herramientas; consulta [Cambios incompatibles en 0.2.0](docs/tools.md#breaking-changes-in-020).
 
-> **Nota:** Poki controla tu iPhone real. Si le pides que envíe mensajes o haga pagos, lo hará. El contenido de la pantalla se envía al servicio de modelo que hayas configurado. Las herramientas sensibles (instalar apps, abrir URL, el portapapeles) necesitan aprobación. Con pantalla, Poki pregunta con un diálogo de `zenity`. En un host Linux sin pantalla funciona en modo `host`: no muestra ningún diálogo y decide tu cliente MCP. LobeHub ejecuta las herramientas MCP sin preguntar por defecto (`auto`), así que configura estas herramientas para que requieran aprobación en los ajustes de su conector. Consulta [la aprobación](docs/tools.md#approval--clipboard-behavior).
+> **Nota:** Poki controla tu iPhone real. Si le pides que envíe mensajes o haga pagos, lo hará. El contenido de la pantalla se envía al servicio de modelo que hayas configurado. Las herramientas sensibles (instalar apps, abrir URL, el portapapeles) necesitan aprobación. Poki no muestra ningún diálogo en su host: si tu cliente MCP admite elicitación MCP, Poki te pregunta a través de él; si no, funciona en modo `host` y decide tu cliente MCP. LobeHub ejecuta las herramientas MCP sin preguntar por defecto (`auto`) y su `lh connect` aún no admite elicitación, así que configura estas herramientas para que requieran aprobación en los ajustes de su conector. Consulta [la aprobación](docs/tools.md#approval--clipboard-behavior).
 
 **Conexión inalámbrica.** El uso remoto mediante Tailscale o la LAN (RemotePairing) está integrado en el puente y es independiente de la plataforma. En iOS 27+ la primera vinculación puede crearse de forma inalámbrica con `node bin/prepare-remote.mjs --wireless`; los sistemas anteriores siguen usando el arranque por USB. Los pasos de [remote-iphone.md](docs/remote-iphone.md) se aplican igual, con el directorio de estado de este repositorio. La ruta de Tailscale en sí aún no está verificada en un anfitrión Linux, pero el mismo mecanismo RemotePairing sí se ha verificado aquí a través de la red local, usando la dirección LAN del iPhone en lugar de una de Tailscale; a partir de ahí, en casa ya no hace falta el cable.
 
@@ -84,7 +84,6 @@ Anfitrión: Arch Linux (x86_64), usbmuxd 1.1.1, Node.js 24.22, pymobiledevice3 1
 | `take_screenshot` (captura del dispositivo sin pérdidas) | funciona |
 | `tap`, `swipe`, `press_key` | funciona |
 | `type_text` (entrada de texto verificada; el portapapeles anterior se restaura después) | funciona |
-| Diálogo de aprobación vía `zenity` | funciona |
 | Control inalámbrico por la LAN (RemotePairing a la IP local) | funciona |
 | `npm test` | cada archivo de pruebas pasa por separado; consulta la nota en [LINUX.md](LINUX.md) |
 

@@ -8,7 +8,7 @@ LobeHub runs Poki through a connected computer: `lh connect` on the Linux (or ma
 2. In LobeHub, add a custom connector: **Add custom connector** → MCP type **STDIO**.
    - **Command:** `node`
    - **Arguments:** `/path/to/poki-mcp/src/stdio.mjs`
-   - **MCP server env vars:** only when this installation uses a non-default state directory: `POKI_MCP_STATE_DIR=/absolute/path`. Daemon settings such as `POKI_MCP_APPROVAL_MODE` go here too: the service a connector starts runs with this environment.
+   - **MCP server env vars:** only when this installation uses a non-default state directory: `POKI_MCP_STATE_DIR=/absolute/path`. Daemon settings go here too: the service a connector starts runs with this environment. `POKI_MCP_APPROVAL_MODE` here sets this connector's session.
 3. **Bind the Poki connector to the device that runs Poki:** set **Run on device** to the computer from step 1. Do not leave it on **Auto**. LobeHub shows Poki's pairing view (below) for a connector that is not bound to a device only when it is your own personal connector running on your own personal device; a connector shared in a workspace must be bound to a device, or its views render as plain tool results.
 
 `lh connect` keeps a pool of stdio processes and stops idle ones. That is expected: pairing jobs, leases and sessions live in Poki's shared service on that machine, not in the stdio process, so a pairing keeps running when its stdio process is recycled, and the next process sees it.
@@ -28,7 +28,7 @@ The screen view shows the iPhone's live screen and sends taps, swipes, pinches, 
 
 ## Tool permissions
 
-LobeHub's tool permission for an MCP connector defaults to **auto**: every Poki tool runs without asking. On a Linux machine without a display (no `DISPLAY` or `WAYLAND_DISPLAY`) Poki defaults to `POKI_MCP_APPROVAL_MODE=host` and shows no dialog of its own, so with LobeHub's default nothing asks before `install_app`, `uninstall_app`, `open_url`, `set_clipboard`, `get_clipboard`, `download_app_container` or `unpair_device` runs. Those tools carry `destructiveHint`/`openWorldHint` annotations; set them to require approval in the connector's tool permissions if you want LobeHub to ask. Taps, typing and other input inside apps are never gated.
+LobeHub's tool permission for an MCP connector defaults to **auto**: every Poki tool runs without asking. Poki shows no dialog of its own: it asks through the MCP client with an MCP elicitation, and LobeHub's `lh connect` device runtime does not handle elicitation yet. A LobeHub connector therefore runs in `host` approval mode unless `POKI_MCP_APPROVAL_MODE` says otherwise (`ask` would refuse the gated tools, since Poki cannot ask), so with LobeHub's default nothing asks before `install_app`, `uninstall_app`, `open_url`, `set_clipboard`, `get_clipboard`, `download_app_container`, `unpair_device` or `screen_takeover` runs. Those tools carry `destructiveHint`/`openWorldHint` annotations; set them to require approval in the connector's tool permissions if you want LobeHub to ask. Taps, typing and other input inside apps are never gated.
 
 ## Verify
 

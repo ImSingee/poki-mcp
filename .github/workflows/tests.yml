@@ -22,7 +22,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y usbmuxd libplist-utils zip unzip zenity ffmpeg \
+          sudo apt-get install -y usbmuxd libplist-utils zip unzip ffmpeg \
             tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim tesseract-ocr-jpn
 
       # The full setup is the CI build: host prerequisites, the pinned

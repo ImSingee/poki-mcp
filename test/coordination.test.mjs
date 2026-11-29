@@ -110,14 +110,6 @@ test('input receipt survives recording recovery failure and stopping prevents re
  await f.call('press_key',{key:'return'});assert.equal((await f.events()).filter(e=>e.args?.includes('screencapture')).length,6);
 });
 
-test('cancel interrupts the human dialog process and never executes the approved action',async t=>{
- const f=await fixture(t);const pending=f.call('open_url',{url:'https://example.invalid'});
- await f.until(log=>log.includes('"dialog":true'));
- const cancelled=value(await f.call('cancel_device'));assert.equal(cancelled.stopped,true);assert.equal((await pending).isError,true);
- assert.equal((await f.events()).filter(e=>e.args?.includes('open')).length,0);
-});
-
-
 test('list_devices names the host check when usbmuxd answers with no device',async t=>{
  const f=await fixture(t);await f.set({simulatorOnly:true,simulatorBooted:true});
  const listed=value(await f.call('list_devices'));

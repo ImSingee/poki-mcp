@@ -16,7 +16,7 @@ Tool names and input validation schemas live in [`src/data/tools.json`](../src/d
 - `batch_commands` takes one required top-level `device`. Its steps run on that device, and a step that names `device` is rejected.
 - `run_code` takes required `devices`, 1 to 8 ids or names. Every `tools.<name>(...)` call in the script names its `device`, which must be one of them.
 - `POKI_INPUT_LOCK` is removed. Per-device coordination is always on, and there is no global queue. See [One daemon, several clients](#one-daemon-several-clients).
-- `POKI_MCP_APPROVAL_MODE=host` is new. It is the default on a Linux host with neither `DISPLAY` nor `WAYLAND_DISPLAY`. See [Approval & Clipboard Behavior](#approval--clipboard-behavior).
+- `POKI_MCP_APPROVAL_MODE=host` is new. Poki shows no dialog on its host any more: in `ask` mode it asks through the MCP client (MCP elicitation), and without an explicit mode each session gets `ask` when its client supports elicitation, else `host`. See [Approval & Clipboard Behavior](#approval--clipboard-behavior).
 
 The stdio server now starts the shared daemon itself, so `npm start` is optional. See [Install](install.md#1-build-from-source).
 
@@ -129,7 +129,7 @@ A `ddi` failure keeps the pairing (`paired: true`): the device is listed and rea
 
 The pairing view follows the pairing and each phone's developer-image job separately, so installing the image on one phone never hides the PIN of a pairing in progress.
 
-`unpair_device {device}` takes a wireless device's id or exact name. It is a gated tool (see [Approval & Clipboard Behavior](#approval--clipboard-behavior)): in `ask` mode a person on the Poki computer confirms it. It marks the device unavailable to every session until it finishes, cancels that device's pairing job, ends every session's accepted calls, recordings, locations and leases on it, asks its RemotePairing helper to disconnect and exit (a helper that is not running is not started, one still starting is stopped once it is up, and one that does not answer because it is busy is stopped by its pid), and deletes its `remote-devices.json` entry and `remote/DEVICE_ID/` directory. The device leaves `list_devices` at once, without a restart. The reply's `phone_cleanup` says how to remove this computer on the iPhone. USB devices are refused: Poki does not pair them.
+`unpair_device {device}` takes a wireless device's id or exact name. It is a gated tool (see [Approval & Clipboard Behavior](#approval--clipboard-behavior)): in `ask` mode the person confirms it through the MCP client. It marks the device unavailable to every session until it finishes, cancels that device's pairing job, ends every session's accepted calls, recordings, locations and leases on it, asks its RemotePairing helper to disconnect and exit (a helper that is not running is not started, one still starting is stopped once it is up, and one that does not answer because it is busy is stopped by its pid), and deletes its `remote-devices.json` entry and `remote/DEVICE_ID/` directory. The device leaves `list_devices` at once, without a restart. The reply's `phone_cleanup` says how to remove this computer on the iPhone. USB devices are refused: Poki does not pair them.
 
 `list_devices` adds `pairing: { host: { name, advertising }, jobs }` (jobs from the last 15 minutes) and, for each wireless device, `display_service` (whether the tunnel's service list has displayservice, which input needs), or `pairing_job` while a job prepares it. Pairing jobs live in the shared service, not in the stdio process: a client that recycles its stdio processes (LobeHub's `lh connect`) keeps them, and the service does not exit for idleness while one runs.
 
@@ -184,7 +184,7 @@ Three tools handle most interactions:
 - `fill` focuses an input field, replaces its text, and verifies the new value.
 - `tap_text` looks for five seconds. If the target is not found, it aborts without tapping and returns what is currently on screen. A screen accessibility cannot read gets a few more seconds for screen text recognition to answer, because that read has already started; nothing new begins after the five seconds.
 
-Installing apps, opening URLs, and reading the clipboard need approval: a dialog on the Poki host in `ask` mode, or your MCP client's own confirmation in `host` mode. See [Approval & Clipboard Behavior](#approval--clipboard-behavior).
+Installing apps, opening URLs, and reading the clipboard need approval: a question Poki asks through your MCP client (MCP elicitation) in `ask` mode, or your MCP client's own confirmation in `host` mode. See [Approval & Clipboard Behavior](#approval--clipboard-behavior).
 
 ## Optional action verification
 
@@ -258,7 +258,7 @@ Accessibility can miss changes that affect only pixels, such as Calculator's dis
 | System | `set_location` | Start a simulated latitude/longitude for the device. |
 | System | `clear_location` | Stop the location simulation owned by this service for the device. |
 | System | `handle_alert` | Choose a visible alert button by text or accept/dismiss action, looking for five seconds; recognition already running on an unreadable screen may finish after that. |
-| System | `request_human_action` | Show a dialog on the Poki host (macOS, or zenity on Linux) asking the user to complete a step on the device. Refused in `host` approval mode. |
+| System | `request_human_action` | Ask the user, through the MCP client (MCP elicitation), to complete a step on the device. Fails when the client does not support elicitation. |
 | Apps | `list_apps` | List installed applications, excluding system apps unless include_system=true. |
 | Apps | `launch_app` | Launch an application by bundle_id or unambiguous name. |
 | Apps | `terminate_app` | Stop an application identified by bundle_id on the device. |
@@ -335,24 +335,30 @@ Tool responses include `_meta.timing.stages` with queue, capture, AX, OCR, input
 
 ## Approval & Clipboard Behavior
 
-Eight tools are gated: `install_app`, `uninstall_app`, `build_and_run`, `open_url`, `download_app_container`, `get_clipboard`, `set_clipboard` and `unpair_device`. `POKI_MCP_APPROVAL_MODE` decides who approves them:
+Nine tools are gated: `install_app`, `uninstall_app`, `build_and_run`, `open_url`, `download_app_container`, `get_clipboard`, `set_clipboard`, `unpair_device` and `screen_takeover`. The approval mode decides who approves them:
 
 | Mode | Who approves |
 | --- | --- |
-| `ask` (alias `ask-human`) | Poki shows a dialog on its own machine (osascript on macOS, zenity on Linux) and waits. A declined or unanswered dialog runs nothing. |
-| `host` | Poki shows no dialog. The MCP client decides, from the tool annotations and its own tool permissions. |
+| `ask` (alias `ask-human`) | The person, whom Poki asks through the MCP client that made the call, with an [MCP elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) (`elicitation/create`), and waits up to 120 s. |
+| `host` | Poki asks nothing. The MCP client decides, from the tool annotations and its own tool permissions. |
 | `allow` | Nobody is asked. The operator accepted that. |
 
-- **Default**: `host` on a Linux host whose environment has neither `DISPLAY` nor `WAYLAND_DISPLAY`, and `ask` everywhere else. An explicit value always wins. An unknown value is an error, and the daemon does not start.
-- **The daemon's environment decides**, not the client's. A daemon started automatically takes `POKI_MCP_APPROVAL_MODE` (and the display variables) from the client that started it, and every other client shares that mode. A client that sets `POKI_MCP_APPROVAL_MODE` explicitly to a mode stricter than the running daemon's (`ask` over `host` over `allow`) has its device calls refused, with an error that names the daemon's pid; stop that daemon so the next call starts one with the client's mode. A client that asks for a looser mode runs under the daemon's. In both cases `poki_mcp_status` ends with a note naming both modes.
-- **Annotations**: in every mode, `tools/list` marks the gated tools so that a client can ask before running them: `destructiveHint: true` on `install_app`, `uninstall_app`, `build_and_run`, `open_url`, `set_clipboard` and `unpair_device`; `openWorldHint: true` on `open_url`, `download_app_container`, `get_clipboard` and `set_clipboard`. `get_clipboard` carries `readOnlyHint: false`, so a client that runs read-only tools without asking still asks about it.
-- **Inside `batch_commands` and `run_code`**: in `host` mode the client is asked only about the wrapper, so a gated tool is refused there, with an error that says to call it on its own. With the default `stop_on_error` such a batch is rejected before any step runs; with `stop_on_error=false` that step fails and the others run. In `ask` mode a gated step shows the dialog as a direct call does; in `allow` mode it runs.
-- **Results**: a gated call reports who let it run, for example `"approval": {"mode": "host", "approved_by": "mcp-client"}` in host mode. `poki_mcp_status.approval_mode` reports `ask-human`, `host` or `operator-preapproved`, and `approval_covers` lists the gated tools.
-- **`request_human_action`** is refused in `host` mode with an error that tells the model to ask the user in the conversation.
+Poki shows no dialog on its own host (no osascript, no zenity): every question it asks a person goes to the calling MCP client.
+
+- **The question** names the tool, the device and what the call will do, for example `Allow Poki to run open_url on iPhone 17 (UDID)? It will open https://example.com.` Its form has one required boolean, `confirm`, which common clients show as a checkbox beside Accept and Decline. Only an accept with `confirm: true` runs the tool. A decline, a dismissal (`cancel`), an accept without `confirm`, no answer within 120 s, or a client error refuses the call with nothing done: the result has `executed: false`, `approval` set to `declined`, `cancelled`, `not_confirmed`, `timeout` or `error`, and an `error` that says which. A timed-out question, or one whose call was cancelled, is withdrawn from the client (`notifications/cancelled`).
+- **Default**: without an explicit mode, each MCP session gets its own: `ask` when its client declared the `elicitation` capability in its initialize, else `host`. Two clients of one service can so run in different modes at the same time.
+- **An explicit mode wins.** `poki mcp --approval-mode` or `POKI_MCP_APPROVAL_MODE` in a client's environment sets that client's session only: the stdio shim sends it with its requests, and a service it starts automatically does not take it for the other clients. `POKI_MCP_APPROVAL_MODE` in the environment of a service you start yourself (`npm start`, a user service) sets every session's mode. A client whose explicit mode is stricter than such a service's (`ask` over `host` over `allow`) has its device calls refused, with an error naming the service's pid; one asking for a looser mode runs under the service's. In both cases `poki_mcp_status` ends with a note naming both modes. An unknown value is an error.
+- **Explicit `ask` with a client without elicitation**: a gated tool is refused with nothing done (`approval: "unsupported"`), and the error says to use a client that supports elicitation, or approval mode `host` or `allow`.
+- **Through the stdio shim**: the shim answers the real client's initialize itself. Its own connection to the service declares `elicitation` only when the real client did, and it passes each question on to the real client and the answer back. A client connected straight to the service over HTTP is asked directly. A tool call that may ask is answered on a stream (SSE); every other request gets a plain JSON reply.
+- **Annotations**: in every mode, `tools/list` marks the gated tools so that a client can ask before running them: `destructiveHint: true` on `install_app`, `uninstall_app`, `build_and_run`, `open_url`, `set_clipboard`, `unpair_device` and `screen_takeover`; `openWorldHint: true` on `open_url`, `download_app_container`, `get_clipboard` and `set_clipboard`. `get_clipboard` carries `readOnlyHint: false`, so a client that runs read-only tools without asking still asks about it.
+- **Inside `batch_commands` and `run_code`**: in `host` mode the client is asked only about the wrapper, so a gated tool is refused there, with an error that says to call it on its own. With the default `stop_on_error` such a batch is rejected before any step runs; with `stop_on_error=false` that step fails and the others run. In `ask` mode a gated step asks as a direct call does; in `allow` mode it runs.
+- **`screen_takeover`** in `ask` mode asks on the session that called it, which is the MCP client hosting the screen panel, after the person has confirmed the takeover in the panel.
+- **Results**: a gated call reports who let it run, for example `"approval": {"mode": "host", "approved_by": "mcp-client"}` in host mode, or `{"mode": "ask-human", "approved_by": "human", "asked_through": "mcp-elicitation"}`. `poki_mcp_status` reports the calling session's `approval_mode` (`ask-human`, `host` or `operator-preapproved`), where it comes from (`approval_mode_source`), whether its client supports elicitation (`client_elicitation`), and `approval_covers`, the gated tools.
+- **`request_human_action`** asks through elicitation in every mode (default timeout 300 s, `timeout_seconds`). A client without elicitation gets an error that tells the model to ask the user in the conversation.
 - `allow` and `host` **never** auto-complete iOS/macOS system authorization dialogs or make `request_human_action` succeed automatically.
 - Approval covers only these tools. Taps, typing and other input inside apps, including a delete confirmed with a tap, are not gated.
 
-> **Host mode relies on the client.** A client that runs tools without asking runs the gated tools unconfirmed. LobeHub's MCP tool permission defaults to `auto`. With Poki as a stdio MCP server on a Linux machine without a display, reached through LobeHub's `lh connect`, the mode is `host` by default, so these seven tools run with **no confirmation at all** unless you set them to require approval in the LobeHub connector's tool settings. To have Poki ask instead, run it where a dialog can appear and set `POKI_MCP_APPROVAL_MODE=ask`.
+> **Host mode relies on the client.** A client that runs tools without asking runs the gated tools unconfirmed. LobeHub's MCP tool permission defaults to `auto`, and LobeHub's `lh connect` device runtime does not handle elicitation yet, so a LobeHub connector runs in `host` mode unless `POKI_MCP_APPROVAL_MODE` says otherwise: the gated tools run with **no confirmation at all** unless you set them to require approval in the LobeHub connector's tool settings. (`ask` there refuses them instead, since Poki cannot ask.)
 
 - **Unicode paste & clipboard restoration**:
   - Unicode text entry may use the device clipboard. On physical devices, `fill` and `type_text` save a complete clipboard snapshot first (every item's bytes, as `get_clipboard` reads them, over USB and RemotePairing alike) and put it back after the text is read back from the field (`clipboard_restore_status: "restored"`), unless the clipboard changed meanwhile.

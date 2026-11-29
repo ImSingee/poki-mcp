@@ -1,7 +1,7 @@
 import { checkWork, phase, stopped, stoppingReason } from './work.mjs';
 import { managementTools } from './coordination.mjs';
 import { definitions, stepSchema, hostGated, pairingTools, screenTools } from './tools.mjs';
-import { approvalMode } from './human.mjs';
+import { approvalMode } from './approval.mjs';
 import { closestTo } from './interaction.mjs';
 import { flagOn } from './element-flags.mjs';
 

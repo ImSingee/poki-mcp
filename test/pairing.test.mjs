@@ -530,25 +530,22 @@ test('unpair_device stops a helper that was still starting, instead of leaving i
   await waitGone(pid, 'the helper was stopped');
 });
 
-test('unpair_device asks a person in ask mode, and refuses when they decline', { timeout: 60000 }, async t => {
-  const { f, data, call } = await pairingFixture(t, { registered: ['asked-phone'], approvalMode: 'ask' });
-  // The dialog stand-ins answer from fixture state: declined unless approveUnpair is set.
-  for (const tool of ['osascript', 'zenity']) await writeFile(join(f.dir, 'bin', tool), `#!/usr/bin/env node
-import { readFileSync, appendFileSync } from 'node:fs';
-appendFileSync(process.env.FIXTURE_LOG, JSON.stringify({ dialog: process.argv.slice(2).join(' ') }) + '\\n');
-const state = JSON.parse(readFileSync(process.env.FIXTURE_STATE, 'utf8'));
-if (${JSON.stringify(tool)} === 'zenity') process.exit(state.approveUnpair ? 0 : 1);
-console.log(state.approveUnpair ? 'done' : 'cancelled');
-`, { mode: 0o755 });
-  const declined = await call('unpair_device', { device: 'asked-phone' });
+test('unpair_device asks the person through the MCP client in ask mode, and refuses when they decline', { timeout: 60000 }, async t => {
+  const { f, data } = await pairingFixture(t, { registered: ['asked-phone'], approvalMode: 'ask' });
+  const asked = [];
+  let approve = false;
+  const client = await f.connect(undefined, 'approver', { elicitation: async request => { asked.push(request.params.message); return approve ? { action: 'accept', content: { confirm: true } } : { action: 'decline' }; } });
+  const declined = await client.callTool({ name: 'unpair_device', arguments: { device: 'asked-phone' } });
   assert.equal(declined.isError, true);
-  assert.ok((await f.events()).some(e => e.dialog?.includes('asked-phone')), 'a dialog named the phone');
+  assert.match(asked[0], /unpair_device.*asked-phone/);
+  assert.match(declined.content[0].text, /declined unpair_device.*Nothing was done/);
   assert.deepEqual((await registry(f)).map(d => d.id), ['asked-phone'], 'nothing was removed');
-  await f.set({ approveUnpair: true });
-  const approved = data(await call('unpair_device', { device: 'asked-phone' }));
+  approve = true;
+  const approved = data(await client.callTool({ name: 'unpair_device', arguments: { device: 'asked-phone' } }));
   assert.equal(approved.approval.approved_by, 'human');
   assert.deepEqual(await registry(f), []);
-  const status = JSON.parse((await call('poki_mcp_status')).content[0].text);
+  assert.ok(!(await f.events()).some(e => e.dialog), 'no dialog program ran');
+  const status = JSON.parse((await client.callTool({ name: 'poki_mcp_status', arguments: {} })).content[0].text);
   assert.ok(status.approval_covers.includes('unpair_device'));
 });
 
