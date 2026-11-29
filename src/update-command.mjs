@@ -33,8 +33,8 @@ function packageInstructions() {
     `  pnpm add ${name}@latest        (a global install: pnpm add -g ${name}@latest)`,
     `  npm install ${name}@latest     (a global install: npm install -g ${name}@latest)`,
     `An MCP client that starts npx -y ${name} mcp gets the newest release when its command names ${name}@latest.`,
-    'A preview build of a pull request is installed from its pkg.pr.new URL, which the pull request names, for example:',
-    `  npm install https://pkg.pr.new/ImSingee/poki-mcp/${name}@<pull request number or commit>`,
+    'A preview build of a pull request or of master is installed from its pkg.pr.new URL, for example:',
+    '  npm install https://pkg.pr.new/ImSingee/poki-mcp@<pull request number, short commit or master>',
     'The service an MCP client started is replaced on its next call once it is idle; keep the same state directory. Run poki doctor afterwards to check this host. This installation was not changed.',
   ].join('\n');
 }

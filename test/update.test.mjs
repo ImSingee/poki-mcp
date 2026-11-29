@@ -143,7 +143,7 @@ for (const defaultBranch of ['main', 'master']) test(`poki update fast-forwards 
   assert.match(download.stdout, /installed as the npm package poki-mcp/);
   assert.match(download.stdout, /pnpm add poki-mcp@latest/);
   assert.match(download.stdout, /npm install poki-mcp@latest/);
-  assert.match(download.stdout, /https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp\/poki-mcp@/);
+  assert.match(download.stdout, /https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@/);
   assert.match(download.stdout, /poki doctor/);
   assert.doesNotMatch(download.stdout, /agent|git fetch|bin\/setup/i);
   assert.deepEqual(await readdir(packaged), ['bin', 'package.json', 'src']);

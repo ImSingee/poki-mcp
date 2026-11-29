@@ -15,6 +15,8 @@ pnpm add -g poki-mcp      # or: npm install -g poki-mcp
 poki doctor               # or: poki doctor --json
 ```
 
+Until a release of `poki-mcp` is on the npm registry, install a [preview package](#preview-packages) the same way, naming its URL instead of `poki-mcp`.
+
 `poki doctor` checks this host and starts nothing. For each component it prints `ok`, `MISSING` (required) or `optional` (missing, needed only by the features it names), with an installation hint:
 
 - Required: Node.js 24 or newer; this platform's helpers (`poki-native --version` must run; `ocr`, `idevice-tools` and on macOS `simulator` must be executable); the sharp image library; a writable state directory; `ffmpeg` and `ffprobe` (recording, and the H.264/JPEG fallback of the screen panel); on Linux `plistutil`, `zip` and `unzip` (app installation and app containers).
@@ -45,7 +47,7 @@ Without a global install, a client can start it with `npx -y poki-mcp mcp`. A Lo
 
 Add `"--approval-mode", "host"` (or `ask`, `allow`) to the arguments to choose the approval mode. In `host` mode, the default on a Linux host without a display, Poki shows no dialog and the client decides; LobeHub runs tools without asking by default (`auto`), so set the sensitive tools to require approval there (see [approval](tools.md#approval--clipboard-behavior)). The skill is in the package: copy `skills/poki-mcp` from the installed package (`$(npm root -g)/poki-mcp/skills/poki-mcp`, or `$(pnpm root -g)/poki-mcp/skills/poki-mcp`) to your client's skill directory.
 
-`poki update` in a package installation prints the package manager commands to update it. A preview build of a pull request installs from the pkg.pr.new URL the pull request names, for example `npm install -g https://pkg.pr.new/ImSingee/poki-mcp/poki-mcp@<pull request number or commit>`.
+`poki update` in a package installation prints the package manager commands to update it. A preview build of a pull request or of `master` installs from its pkg.pr.new URL, for example `npm install -g https://pkg.pr.new/ImSingee/poki-mcp@<ref>`; see [Preview packages](#preview-packages).
 
 On another platform, or to change the code, build from source as below. Prepare a physical iPhone as in [Physical iPhone setup](physical-iphone.md); the package includes `bin/prepare-device.mjs` and `bin/prepare-remote.mjs` (run them with `node` from the installed package directory).
 
@@ -167,7 +169,7 @@ To use a physical iPhone, first pair it with your Mac over USB. After that, keep
 
 ## Preview packages
 
-Every pull request and every commit on `master` is published as a preview package on [pkg.pr.new](https://pkg.pr.new) by `.github/workflows/preview.yml`. Publication starts when the package can run from its prebuilt binaries, which is when `package.json` stops being marked `private`. Until then the workflow builds and checks the binaries but publishes nothing, and the commands below have no package to install. A preview package carries prebuilt native helpers (`poki-native`, `ocr`, `idevice-tools`, `idevice_id`, and on macOS `simulator`), so it needs no Rust toolchain and no `./bin/setup` build. The runtime requirements of your host still apply: Node.js 24+, `ffmpeg` and `ffprobe`, and the host tools in [Requirements](#requirements) or [LINUX.md](../LINUX.md).
+Every pull request and every commit on `master` is published as a preview package on [pkg.pr.new](https://pkg.pr.new) by `.github/workflows/preview.yml`. A preview package carries prebuilt native helpers (`poki-native`, `ocr`, `idevice-tools`, `idevice_id`, and on macOS `simulator`), so it needs no Rust toolchain and no `./bin/setup` build. The runtime requirements of your host still apply; `poki doctor` checks them (see [Install the package](#install-the-package)).
 
 Replace `<ref>` with a pull request number, a short commit SHA, or `master`. Run it directly:
 

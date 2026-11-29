@@ -60,9 +60,10 @@ poki doctor               # which host components are present or missing
 claude mcp add --scope user poki-mcp -- poki mcp   # or: npx -y poki-mcp mcp
 ```
 
-See [Install the package](docs/install.md#install-the-package) for the
-flags of `poki mcp`, other clients (LobeHub included) and preview
-builds.
+Until a release is on the npm registry, install a
+[preview package](docs/install.md#preview-packages) from its pkg.pr.new
+URL instead. See [Install the package](docs/install.md#install-the-package)
+for the flags of `poki mcp` and other clients (LobeHub included).
 
 ## Quick start (source checkout)
 
