@@ -134,6 +134,9 @@ test('a refusal from the helper passes through without the passcode, and nothing
   assert.equal(result.isError, true);
   const message = result.content[0].text;
   assert.match(message, /Nothing was entered/);
+  // The helper's instruction reaches the agent unchanged: bring up the entry, never "keep it unlocked".
+  assert.match(message, /Bring up the lock screen's passcode entry and call enter_passcode again/);
+  assert.doesNotMatch(message, /unlocked/);
   assert.ok(!message.includes(passcode), 'the refusal never carries the passcode');
 });
 

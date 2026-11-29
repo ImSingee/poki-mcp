@@ -1302,6 +1302,15 @@ impl passcode::Phone for LockScreen<'_> {
             .await
             .ok()
     }
+    async fn app_for_pid(&mut self, pid: u32) -> Option<Value> {
+        tokio::time::timeout(
+            Duration::from_secs(8),
+            apps::app_for_pid(self.adapter, self.rsd, pid),
+        )
+        .await
+        .ok()?
+        .ok()
+    }
     async fn type_passcode(&mut self, passcode: &str) -> Result<()> {
         if self.keyboard.is_none() {
             self.keyboard = Some(Keyboard::connect(self.adapter, self.rsd).await?);
@@ -1334,9 +1343,7 @@ async fn enter_passcode(
     let typed = match outcome {
         Ok(typed) => typed,
         Err(passcode::Failure::Refused(why)) => {
-            return Err(not_sent_error(format!(
-                "Nothing was entered: {why}. Inspect the phone; do not automatically retry."
-            )));
+            return Err(not_sent_error(passcode::Refusal(why)));
         }
         Err(passcode::Failure::Failed(error)) => return Err(error),
     };
