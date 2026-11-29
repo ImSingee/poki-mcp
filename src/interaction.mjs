@@ -626,6 +626,12 @@ export async function interaction(ctx, name, args) {
       const f = await frame();
       await ctx.settle();
       const { elements } = await readStructure(ctx, 0);
+      // iOS marks the navigation back button with its own trait bit (1 << 27) whatever its label —
+      // the label is the previous page's title, so the text match below never sees it. The traits
+      // value passes 2^32, so the bit is tested by division rather than a 32-bit bitwise operator.
+      const backBit = e => Math.floor(Number(e.traits ?? 0) / 2 ** 27) % 2 === 1;
+      const traited = elements.filter(e => visible(e) && backBit(e) && (e.frame?.x ?? e.x) < f.width / 2);
+      if (traited.length === 1) return ctx.input({ op: 'tap', ...center(traited[0]), duration_ms: 50 });
       const back = elements.filter(e => /^(back|返回|上一页|上一頁)$/i.test(e.label ?? e.text ?? '') && (e.frame?.x ?? e.x) < f.width / 2);
       if (back.length === 1) return ctx.input({ op: 'tap', ...center(back[0]), duration_ms: 50 });
       return ctx.input({ op: 'drag', x1: 1, y1: f.height / 2, x2: f.width * .8, y2: f.height / 2, duration_ms: 400, hold_ms: 0 });
