@@ -118,4 +118,3 @@ test('stopping one device\'s work leaves the background work a script started on
   const stopped = await f.call('stop_recording', { device: B });
   assert.notEqual(stopped.isError, true, `B still records: ${text(stopped)}`);
 });
-

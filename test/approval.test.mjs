@@ -6,7 +6,6 @@ import { createServer, connect } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { fixture, value } from './fixture.mjs';
-import { configuredApproval, sessionApproval } from '../src/approval.mjs';
 import { Session } from '../src/device.mjs';
 
 // Every question Poki asks a person goes to the MCP client that made the call, as an MCP elicitation
@@ -38,7 +37,8 @@ async function asker(f, { env } = {}) {
 const withdrawnCount = { count: 0 };
 const never = ctx => new Promise((_, reject) => ctx.mcpReq.signal.addEventListener('abort', () => { withdrawnCount.count++; reject(new Error('withdrawn')); }, { once: true }));
 
-test('the approval mode is explicit when set, else ask for a client with elicitation and host without', () => {
+test('the approval mode is explicit when set, else ask for a client with elicitation and host without', async () => {
+  const { configuredApproval, sessionApproval } = await import('../src/approval.mjs');
   assert.equal(configuredApproval(undefined), undefined);
   assert.equal(configuredApproval(''), undefined);
   assert.equal(configuredApproval(' ask '), 'ask');
