@@ -1,19 +1,21 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir, stat, access, constants, readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { join } from 'node:path';
-import { root } from './config.mjs';
+import { join, relative } from 'node:path';
+import { root, pokiNative } from './config.mjs';
 
 export const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const execute = promisify(execFile);
-const bridge = join(root, 'build/poki-native');
+// The bridge this installation runs: a source build, a package's prebuilt copy, or POKI_NATIVE.
+const bridge = pokiNative;
+const sourceBridge = join(root, 'build/poki-native');
 
 async function codeMarker() {
   const files = (await readdir(join(root, 'src'), { recursive: true }))
     .filter(file => file.endsWith('.mjs')).map(file => join('src', file));
-  files.push('package.json', 'build/poki-native');
+  files.push('package.json', relative(root, bridge));
   return JSON.stringify(await Promise.all(files.sort().map(async file => {
     const info = await stat(join(root, file)).catch(error => {
       if (error.code === 'ENOENT') return null;
@@ -44,16 +46,25 @@ export async function requireCurrentCode() {
 }
 
 export async function buildInfo() {
-  // A container image has no git, so its build records the commit in build/commit (or POKI_BUILD_COMMIT).
-  const recorded = async () => process.env.POKI_BUILD_COMMIT?.trim() || (await readFile(join(root, 'build/commit'), 'utf8').catch(() => '')).trim() || 'unknown';
+  // A container image has no git, so its build records the commit in build/commit (or POKI_BUILD_COMMIT);
+  // an npm package records the commit its prebuilt binaries came from in prebuilt/commit.
+  const file = async name => (await readFile(join(root, name), 'utf8').catch(() => '')).trim();
+  const recorded = async () => process.env.POKI_BUILD_COMMIT?.trim() || await file('build/commit') || await file('prebuilt/commit') || 'unknown';
+  // Only this installation's own checkout counts: a package installed inside another project's Git
+  // repository must not report that project's commit.
+  const fromGit = existsSync(join(root, '.git'))
+    ? execute('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, timeout: 1000 }).then(result => result.stdout.trim() || recorded(), recorded)
+    : recorded();
   const [commit, native] = await Promise.all([
-    execute('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, timeout: 1000 }).then(result => result.stdout.trim() || recorded(), recorded),
+    fromGit,
     stat(bridge).catch(() => null),
   ]);
   return { commit, native_build: native?.mtime.toISOString() ?? 'unknown' };
 }
 
 export async function warnIfNativeStale() {
+  // Only a source build can lag behind its sources; a prebuilt or POKI_NATIVE bridge is not compared.
+  if (bridge !== sourceBridge) return;
   const native = await stat(bridge).catch(() => null);
   if (!native) return;
   const directory = join(root, 'native/bridge');

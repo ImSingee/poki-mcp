@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { lines } from './lines.mjs';
 import { checkWork, phase, signal } from './work.mjs';
-import { root } from './config.mjs';
+import { simulatorBinary } from './config.mjs';
 
 const idleMs = 30000, nothingSent = 75;
 const sessions = new Map();
@@ -26,7 +26,7 @@ class InputSession {
   }
 
   start() {
-    this.child = spawn(join(root, 'build/simulator'), ['--hid-session', this.id], { detached: true, stdio: 'pipe' });
+    this.child = spawn(simulatorBinary, ['--hid-session', this.id], { detached: true, stdio: 'pipe' });
     this.child.stdin.on('error', () => {});
     this.child.stderr.on('data', chunk => { this.stderr = (this.stderr + chunk).slice(-4000); });
     lines(this.child.stdout).on('line', line => {
@@ -67,7 +67,7 @@ class InputSession {
     const reason = this.stderr.trim().replace(/\.$/, '');
     const error = new Error(this.ready
       ? `Command did not complete: ${reason}. An input may already have been delivered; inspect before retrying.`
-      : `Simulator input did not start: ${reason || 'the helper did not answer. If build/simulator is older than this version, run npm run build:native'}.`);
+      : `Simulator input did not start: ${reason || `the helper did not answer. If ${simulatorBinary} is older than this version, run npm run build:native`}.`);
     error.nothingSent = code === nothingSent;
     return error;
   }

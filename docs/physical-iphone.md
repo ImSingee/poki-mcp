@@ -6,7 +6,7 @@ Physical iPhone support has been verified only with the Chinese interface in por
 
 This page pairs an iPhone with Poki MCP on a Mac. On a Linux host, follow [LINUX.md](../LINUX.md) instead.
 
-Run `./bin/setup` first. It needs full Xcode and the Rust toolchain, and you do not need to set any environment variables. See the [requirements](install.md#requirements).
+Run `./bin/setup` first in a source checkout (it needs full Xcode and the Rust toolchain), or install the npm package and run `poki doctor` ([Install the package](install.md#install-the-package)). You do not need to set any environment variables. See the [requirements](install.md#requirements).
 
 ## First-Time USB Preparation
 

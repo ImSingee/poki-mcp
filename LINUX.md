@@ -33,7 +33,16 @@ Not supported on Linux:
 - Linux. usbmuxd is needed only for iPhones connected over USB (Arch:
   `pacman -S usbmuxd`; Debian/Ubuntu: `apt install usbmuxd`); pairing an
   iPhone over Wi-Fi with `pair_device` works without it
-- Node.js 24 or newer, the Rust toolchain, FFmpeg, git, python3
+- At runtime: Node.js 24 or newer, FFmpeg (`ffmpeg` and `ffprobe`), and
+  libplist's `plistutil` with `zip` and `unzip` (app packages and
+  property lists, standing in for macOS's `plutil` and `ditto`).
+  `poki doctor` checks these and the optional components below, and
+  names the features each one affects
+- Only to build from source (`./bin/setup`, `./bin/build-native`): the
+  Rust toolchain and git. The npm package (`pnpm add -g poki-mcp`, see
+  [Install the package](docs/install.md#install-the-package)) ships the
+  native helpers prebuilt for linux-x64 and linux-arm64 and needs neither.
+  Python is not needed: the USB inventory is `poki-native --list-usb`
 - [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)
   (`pip install pymobiledevice3`) for the one-time DeveloperDiskImage
   installation — Linux has no Xcode to take the image from — and, at

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, chmod, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { stateDir as defaultStateDir, pokiNative } from '../config.mjs';
+import { stateDir as defaultStateDir, pokiNative, missingHint } from '../config.mjs';
 import { lines } from '../lines.mjs';
 import { registerRemote, remoteDirectory, validHost, validId } from './registry.mjs';
 
@@ -69,7 +69,7 @@ export function startPairHost({ name, hostState, output, native = pokiNative }) 
   });
   child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-8000); });
   const done = new Promise((resolve, reject) => {
-    child.once('error', error => reject(Object.assign(new Error(`Cannot start ${native}: ${error.message}. Run ./bin/setup.`), { spawnError: true })));
+    child.once('error', error => reject(Object.assign(new Error(`Cannot start ${native}: ${error.message}. ${missingHint}`), { spawnError: true })));
     child.once('close', (code, signal) => {
       if (code === 0 && paired) return resolve(paired);
       const message = signal ? `Wireless pairing stopped with ${signal}.`

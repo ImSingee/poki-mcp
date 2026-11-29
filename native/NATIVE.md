@@ -4,6 +4,13 @@ The standalone Rust program in `native/bridge/` uses the public protocol interfa
 
 Build with `./bin/build-native`. This remaps build paths before producing `build/poki-native`.
 
+An npm package ships the same helper prebuilt as `prebuilt/<platform>-<arch>/poki-native`; Poki uses `POKI_NATIVE` when set, then `build/poki-native` when it exists, then the prebuilt copy (see `resolveBinary` in `src/config.mjs`; `ocr`, `simulator`, `idevice-tools` and `idevice_id` are found the same way).
+
+Two invocations need no device:
+
+- `poki-native --version` prints `poki-native <crate version>` and exits 0.
+- `poki-native --list-usb` reads usbmuxd's device list (`ListDevices`) without opening pairing records, from `POKI_USBMUXD_SOCKET` or `/var/run/usbmuxd`. It prints `{"usbmuxd":true,"devices":[{"id":UDID,"connection":"USB"}]}` with only cable connections: usbmuxd's network (Wi-Fi sync) entries are dropped, because a phone without a cable is reached through RemotePairing. A socket that is missing or refuses connections prints `{"usbmuxd":false,"devices":[]}` and exits 0, which the daemon reads as zero USB devices. Any other failure, such as usbmuxd rejecting the request, is a JSON error on standard error with exit code 1.
+
 Run `build/poki-native --udid ID` and send one JSON object through standard input. Success returns JSON on standard output. Failure returns JSON on standard error and exits with code 1. The overall command timeout is 90 seconds.
 
 | op | Parameters | Behavior |

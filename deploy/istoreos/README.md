@@ -64,7 +64,7 @@ cd deploy/istoreos
 docker build -t poki:linux .
 ```
 
-The image adds `python3`, which `native/devices.py` needs for the usbmuxd socket and `bin/prepare-remote.mjs` needs at pairing time.
+The image adds only CA certificates. The USB inventory is `build/poki-native --list-usb`, which reads the usbmuxd socket itself, so the image needs no Python.
 
 The MCP server dependencies are not part of the image, so install them into the checkout itself. From the checkout root:
 
@@ -176,4 +176,4 @@ Rejected by design: `install_app`, `uninstall_app`, `terminate_app`, clipboard t
 | `deadline has elapsed` on every call | A stale `poki-native --remote-server` from an earlier run holds the phone. `pkill -f "poki-native --remote-server"` and remove `/tmp/poki-remote-*/​*.sock`. |
 | `Pair verify failed` | The configured host is a different device. Find the right IP with `dns-sd -B _remotepairing._tcp`; do not trust ARP, iPhones rotate their Wi-Fi MAC. |
 | `service not found` | UI Automation is off, or the phone is locked. |
-| `spawn python3 ENOENT` | The image is missing `python3`; `native/devices.py` needs it. |
+| `build/poki-native is not installed or not executable` | The native bridge is not built in the mounted checkout; build it as in step 1. `node bin/poki doctor` lists what else is missing. |

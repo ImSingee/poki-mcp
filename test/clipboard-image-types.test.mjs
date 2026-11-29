@@ -24,8 +24,9 @@ test('get_clipboard on a physical iPhone does not need build/simulator off macOS
     await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
     await rm(join(dir, 'build/simulator'), { force: true });
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-import { createServer } from 'node:net';
+${usbInventory}import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
+import { usbInventory } from './support/usb-inventory.mjs';
 if (process.argv[2] !== '--remote-server') process.exit(1);
 const server = createServer(socket => {
   socket.write(JSON.stringify({pid:process.pid})+'\\n');

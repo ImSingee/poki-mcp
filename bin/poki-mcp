@@ -1,4 +1,7 @@
-#!/bin/sh
-set -eu
-project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec node "$project_dir/src/stdio.mjs" "$@"
+#!/usr/bin/env node
+// poki-mcp [options] runs poki mcp [options]. A leading "mcp" is accepted too, so
+// npx -y poki-mcp mcp (which runs this bin, named after the package) works as poki mcp.
+import { main } from '../src/cli.mjs';
+
+const args = process.argv.slice(2);
+await main(['mcp', ...(args[0] === 'mcp' ? args.slice(1) : args)]);

@@ -118,7 +118,7 @@ The pairing tools run iOS 27 wireless pairing from any MCP client, without USB a
 | `ddi_image_unavailable` | No image found and the download failed. | Check internet access or set `POKI_DDI_DIR`. |
 | `ddi_signing_failed` | Apple's signing server refused or was unreachable. | Check access to `gs.apple.com`. USB would need the same signature, so it does not help. |
 | `ddi_tunnel_unsupported`, `ddi_tunnel_install_failed` | The phone would not install the image over the tunnel. | Connect USB once and run `node bin/prepare-device.mjs DEVICE_ID`. |
-| `helper_missing` (stage `pairing`) | `build/poki-native` could not start. | Run `./bin/setup`, then pair again. |
+| `helper_missing` (stage `pairing`) | The native helper `poki-native` could not start. | Run `poki doctor` to see what is missing (in a source checkout, `./bin/setup` builds it), then pair again. |
 | `registration_failed` (stage `registering`) | The pairing finished but could not be saved, for example without a usable address. | Pair from a terminal with a host: `node bin/prepare-remote.mjs --wireless HOST`. |
 | `device_busy` (stage `ddi`, or `registering` when pairing a registered phone again) | Another session leases the phone, or its input held the phone for longer than `POKI_INPUT_LOCK_WAIT_MS`. A registered phone keeps its old pairing. | Call `pair_device` (with `device` for the image) again once it is done. |
 | `internal_error` (stage `internal`) | An unexpected error in the job. | Retry `pair_device`; check the service log if it repeats. |

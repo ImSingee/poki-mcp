@@ -22,12 +22,13 @@ const a=process.argv.slice(2);
 if(a.includes('pair'))writeFileSync(a.at(-1),'synthetic pairing record');
 else if(a.includes('verify'))console.log('the device recognizes this pairing record');
 else if(a.includes('DeviceName'))console.log(JSON.stringify('Synthetic phone'));
-else console.log(JSON.stringify([{id:'synthetic-phone',connection:'USB'}]));
+else if(a[0]==='--list-usb')console.log(JSON.stringify({usbmuxd:true,devices:[{id:'synthetic-phone',connection:'USB'}]}));
+else process.exit(2);
 `;
-  for (const name of ['python3', 'idevice']) await writeFile(join(dir, 'bin', name), fake, { mode: 0o755 });
+  for (const name of ['poki-native', 'idevice']) await writeFile(join(dir, 'bin', name), fake, { mode: 0o755 });
   const run = (host, state) => spawnSync(process.execPath, [join(dir, 'bin/prepare-remote.mjs'), 'synthetic-phone', host], {
     encoding: 'utf8', env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH,
-      POKI_MCP_STATE_DIR: state, IDEVICE_TOOLS: join(dir, 'bin/idevice'), SETUP_CALLS: log },
+      POKI_MCP_STATE_DIR: state, IDEVICE_TOOLS: join(dir, 'bin/idevice'), POKI_NATIVE: join(dir, 'bin/poki-native'), SETUP_CALLS: log },
   });
   for (const [index, host] of ['phone.local', 'Phone-2.local.', '192.0.2.1', 'fd00::1', 'fe80::1%en0', 'fe80::1%4'].entries()) {
     const state = join(dir, 'state-' + index);

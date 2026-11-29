@@ -1,6 +1,6 @@
 import { execute, pause } from './work.mjs';
 import { join } from 'node:path';
-import { root } from './config.mjs';
+import { simulatorBinary } from './config.mjs';
 import { selectKeyboard, sendInput } from './simulator-input.mjs';
 
 const strokeGapMs = 80;
@@ -17,7 +17,7 @@ function invoke(id, request) {
     if (duration > 70000) throw new Error('A simulator HID batch cannot exceed 70000 ms.');
     return sendInput(id, request.events, Math.ceil(duration) + 15000);
   }
-  return execute(join(root, 'build/simulator'), [], { timeout: 60000, maxBuffer: 16 * 1024 * 1024, input: JSON.stringify({ id, ...request }) }).then(({ stdout }) => JSON.parse(stdout));
+  return execute(simulatorBinary, [], { timeout: 60000, maxBuffer: 16 * 1024 * 1024, input: JSON.stringify({ id, ...request }) }).then(({ stdout }) => JSON.parse(stdout));
 }
 
 const keys = {

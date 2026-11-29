@@ -264,10 +264,10 @@ test('bin/setup says what to install for a missing prerequisite', { timeout: 200
   // the distribution-agnostic wording bin/setup prints there.
   const linux = process.platform === 'linux';
   const present = linux
-    ? ['git', 'node', 'npm', 'cargo', 'rustc', 'python3', 'ffmpeg', 'ffprobe', 'usbmuxd', 'tesseract', 'plistutil', 'zip', 'unzip']
-    : ['git', 'node', 'npm', 'cargo', 'rustc', 'python3', 'xcrun', 'xcodebuild', 'ffmpeg', 'ffprobe'];
+    ? ['git', 'node', 'npm', 'cargo', 'rustc', 'ffmpeg', 'ffprobe', 'usbmuxd', 'tesseract', 'plistutil', 'zip', 'unzip']
+    : ['git', 'node', 'npm', 'cargo', 'rustc', 'xcrun', 'xcodebuild', 'ffmpeg', 'ffprobe'];
   const scenarios = linux
-    ? [['node', /Node\.js 24/], ['cargo', /rustup\.rs/], ['ffmpeg', /package manager/], ['python3', /Python 3/], ['plistutil', /property lists/]]
+    ? [['node', /Node\.js 24/], ['cargo', /rustup\.rs/], ['ffmpeg', /package manager/], ['plistutil', /property lists/]]
     : [['xcodebuild', /full Xcode/], ['node', /Node\.js 24/], ['cargo', /rustup\.rs/], ['ffmpeg', /brew install ffmpeg/]];
   for (const [missing, install] of scenarios) {
     const bin = join(dir, missing);
@@ -290,7 +290,7 @@ test('bin/setup on Linux notes a missing usbmuxd or tesseract without failing on
   await writeFile(join(bin, 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 });
   await symlink('/usr/bin/dirname', join(bin, 'dirname'));
   // plistutil stays missing too, so setup stops at the first prerequisite it does require.
-  for (const tool of ['git', 'node', 'npm', 'cargo', 'rustc', 'python3', 'ffmpeg', 'ffprobe', 'zip', 'unzip']) await writeFile(join(bin, tool), '', { mode: 0o755 });
+  for (const tool of ['git', 'node', 'npm', 'cargo', 'rustc', 'ffmpeg', 'ffprobe', 'zip', 'unzip']) await writeFile(join(bin, tool), '', { mode: 0o755 });
   const setup = spawnSync(join(root, 'bin/setup'), { env: { PATH: bin }, encoding: 'utf8' });
   assert.equal(setup.status, 1);
   assert.match(setup.stderr, /Missing prerequisite: plistutil\./);

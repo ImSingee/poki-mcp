@@ -1,18 +1,60 @@
 # Install
 
-This guide installs Poki MCP from source on a Mac, which needs full Xcode.
+There are two ways to install Poki MCP: the npm package, which carries prebuilt native helpers and needs no build tools, or a source checkout built with `./bin/setup`. The package is described first; the rest of this guide installs from source on a Mac, which needs full Xcode.
 
 For remote access, see [Remote iPhone over LAN or Tailscale](remote-iphone.md). Both paths require initial trusted USB setup; cross-network access also requires Tailscale.
 
 > Using a Linux host instead of a Mac? This fork supports physical iPhones from Linux — follow [LINUX.md](../LINUX.md) rather than the requirements and steps below.
 
+## Install the package
+
+The `poki-mcp` package ships the native helpers prebuilt for `linux-x64`, `linux-arm64` and `darwin-arm64` in `prebuilt/<platform>-<arch>/`. It runs no install, postinstall or prepare scripts, so it installs the same with `npm install --ignore-scripts` and with pnpm's default of not running dependency build scripts. There is no separate setup step.
+
+```sh
+pnpm add -g poki-mcp      # or: npm install -g poki-mcp
+poki doctor               # or: poki doctor --json
+```
+
+`poki doctor` checks this host and starts nothing. For each component it prints `ok`, `MISSING` (required) or `optional` (missing, needed only by the features it names), with an installation hint:
+
+- Required: Node.js 24 or newer; this platform's helpers (`poki-native --version` must run; `ocr`, `idevice-tools` and on macOS `simulator` must be executable); the sharp image library; a writable state directory; `ffmpeg` and `ffprobe` (recording, and the H.264/JPEG fallback of the screen panel); on Linux `plistutil`, `zip` and `unzip` (app installation and app containers).
+- Optional: usbmuxd (iPhones by USB only; RemotePairing works without it); on Linux tesseract with the `chi_sim`, `eng` and `jpn` data (OCR), zenity with `DISPLAY` or `WAYLAND_DISPLAY` (approval dialogs in `ask` mode), pymobiledevice3 (developer disk image installation, `terminate_app`, crash logs and app containers over USB) and avahi with nss-mdns (`.local` RemotePairing hosts); on macOS Xcode's `xcrun devicectl` and `simctl` (the Simulator, `build_and_run` and the devicectl paths).
+- Last, whether a service runs for the state directory and, if one does, its `poki_mcp_status` summary and the number of devices `list_devices` returns.
+
+It exits 1 when a required component is missing, otherwise 0. A tool that needs a missing program says so and points to `poki doctor`.
+
+Register the stdio server with your client. `poki mcp` takes `--state-dir DIR`, `--approval-mode ask|host|allow` and `--tools default|all`, which set `POKI_MCP_STATE_DIR`, `POKI_MCP_APPROVAL_MODE` and `POKI_MCP_TOOLS`; a flag wins over its variable. `poki-mcp` is the same command as `poki mcp`.
+
+```sh
+claude mcp add --scope user poki-mcp -- poki mcp
+codex mcp add poki-mcp -- poki mcp
+```
+
+Without a global install, a client can start it with `npx -y poki-mcp mcp`. A LobeHub custom MCP connector of type STDIO, or any client that uses `mcpServers` JSON:
+
+```json
+{
+  "mcpServers": {
+    "poki-mcp": {
+      "command": "npx",
+      "args": ["-y", "poki-mcp", "mcp"]
+    }
+  }
+}
+```
+
+Add `"--approval-mode", "host"` (or `ask`, `allow`) to the arguments to choose the approval mode. In `host` mode, the default on a Linux host without a display, Poki shows no dialog and the client decides; LobeHub runs tools without asking by default (`auto`), so set the sensitive tools to require approval there (see [approval](tools.md#approval--clipboard-behavior)). The skill is in the package: copy `skills/poki-mcp` from the installed package (`$(npm root -g)/poki-mcp/skills/poki-mcp`, or `$(pnpm root -g)/poki-mcp/skills/poki-mcp`) to your client's skill directory.
+
+`poki update` in a package installation prints the package manager commands to update it. A preview build of a pull request installs from the pkg.pr.new URL the pull request names, for example `npm install -g https://pkg.pr.new/ImSingee/poki-mcp/poki-mcp@<pull request number or commit>`.
+
+On another platform, or to change the code, build from source as below. Prepare a physical iPhone as in [Physical iPhone setup](physical-iphone.md); the package includes `bin/prepare-device.mjs` and `bin/prepare-remote.mjs` (run them with `node` from the installed package directory).
+
 ## Requirements
 
-- **macOS 15 or later** with a full **Xcode** installation from the App Store, opened at least once to finish its first-launch setup (Command Line Tools alone are not enough). Xcode also provides Git and Python 3.
+- **macOS 15 or later** with a full **Xcode** installation from the App Store, opened at least once to finish its first-launch setup (Command Line Tools alone are not enough). Xcode also provides Git.
 - **Git**
 - **Node.js 24+** and **npm** (required for both the daemon and the stdio client)
 - **Rust / Cargo** with Rust 2024 edition support, from [rustup.rs](https://rustup.rs). Setup always uses it to build the iPhone bridge, even if you use only the Simulator.
-- **Python 3**
 - **`ffmpeg` and `ffprobe`**, from `brew install ffmpeg` (required for recording; checked during `./bin/setup`)
 - **iOS Simulator runtime** installed in Xcode (for simulator targets)
 - **Apple developer support files** already installed on the Mac (for physical-device developer services)
@@ -127,6 +169,7 @@ To use a physical iPhone, first pair it with your Mac over USB. After that, keep
 
 | What you see | What to do |
 | --- | --- |
+| `... is not installed or not executable on this host` from a tool, or a missing helper in `prebuilt/` | Run `poki doctor`. It names each missing component, the features it affects and how to install it. |
 | `Missing prerequisite: <tool>` from `./bin/setup` | Install what the message names, then run `./bin/setup` again. Setup keeps the existing `.deps/idevice` checkout, and Cargo continues its build. |
 | `Poki MCP needs the full Xcode` from `./bin/setup` | Only the Command Line Tools are active. Install Xcode and run the commands in the message. |
 | `STATUS=94`, `This device isn't eligible for the requested build`, or `ddi_refused` while installing a developer disk image | Check the Xcode and iOS versions in the error. The image may be too old for the phone, for example Xcode 26.6 with iOS 27.2. Update Xcode to support this iOS version (iOS 27 requires Xcode 27). Open Xcode once and wait for its components to finish installing. Rerun the same `prepare-device` or `install-iphone` command. Poki does not need to be reinstalled. If you passed `--image`, replace it with the updated Xcode image first. An unavailable or unknown version means detection failed, not that compatibility was confirmed. |

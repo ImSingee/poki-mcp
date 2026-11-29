@@ -1,8 +1,8 @@
 FROM node:24-bookworm-slim
 
-# devices.py talks to /var/run/usbmuxd over a unix socket; prepare-remote.mjs also needs python3.
+# The USB inventory (build/poki-native --list-usb) talks to /var/run/usbmuxd itself; no Python is needed.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

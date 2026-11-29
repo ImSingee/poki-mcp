@@ -2,9 +2,11 @@
 
 Connect Poki MCP to the MCP client the user already uses, such as Claude Code or Codex. Use the user's existing subscription and model. No extra model account is needed.
 
+**Package path.** When the user wants the npm package instead of a source checkout, or the host has no build tools, install it with `pnpm add -g poki-mcp` (or `npm install -g poki-mcp`); it ships prebuilt helpers for linux-x64, linux-arm64 and darwin-arm64 and runs no install scripts. Run `poki doctor` instead of steps 1–2 and report every `MISSING` and `optional` item it prints. In step 4 register `poki mcp` (with `--state-dir DIR` for an isolated state directory) instead of `node "$PWD/src/stdio.mjs"`, and copy the skill from the installed package's `skills/poki-mcp`. Steps 5–6 apply unchanged, with `node <package directory>/bin/call.mjs`. See [Install the package](docs/install.md#install-the-package).
+
 Follow these steps in order. At each **STOP**, tell the user what they must do and wait for confirmation. Report completed steps and the remaining steps. Never describe a stopped installation as complete.
 
-1. **Check prerequisites.** Read [requirements](docs/install.md#requirements). Check macOS, full Xcode, Git, Python 3, Node.js 24+, npm, Rust/Cargo, ffmpeg, and ffprobe. **STOP if Xcode is missing or unfinished.** Ask the user to install full Xcode, open it, and complete its setup. For another missing prerequisite, report the exact tool and installation hint before continuing.
+1. **Check prerequisites.** Read [requirements](docs/install.md#requirements). Check macOS, full Xcode, Git, Node.js 24+, npm, Rust/Cargo, ffmpeg, and ffprobe. **STOP if Xcode is missing or unfinished.** Ask the user to install full Xcode, open it, and complete its setup. For another missing prerequisite, report the exact tool and installation hint before continuing.
 
 2. **Clone and build.** Use the repository URL supplied by the user, or `https://github.com/ImSingee/poki-mcp.git`. Clone into a new directory, enter it, and run `./bin/setup`. If already in the intended checkout, use it. Continue only when setup exits successfully. Setup fetches its pinned dependency and builds the native helpers. See [installation troubleshooting](docs/install.md#fix-common-problems) on failure.
 
@@ -30,7 +32,7 @@ Follow these steps in order. At each **STOP**, tell the user what they must do a
 
 ## Update
 
-When the user asks to update Poki, run `./bin/poki update` from this installation. A source checkout must be on its default branch (`master` for this repository) with no local changes, including untracked files. The command runs `git fetch`, then `git merge --ff-only --no-overwrite-ignore @{upstream}`, then `./bin/setup`. If incoming files conflict with local ignored files, the merge stops and preserves them. If it stops, report the reason and preserve the user's changes. Do not reset, stash, or switch branches on their behalf. For a prebuilt package, follow the download steps printed by the command.
+When the user asks to update Poki, run `./bin/poki update` from this installation. A source checkout must be on its default branch (`master` for this repository) with no local changes, including untracked files. The command runs `git fetch`, then `git merge --ff-only --no-overwrite-ignore @{upstream}`, then `./bin/setup`. If incoming files conflict with local ignored files, the merge stops and preserves them. If it stops, report the reason and preserve the user's changes. Do not reset, stash, or switch branches on their behalf. For an installed npm package, the command prints the pnpm or npm command that updates it.
 
 A successful source update does not restart a running daemon. Run `node bin/call.mjs poki_mcp_status` with the same `POKI_MCP_STATE_DIR`: it replaces an idle daemon that a client started automatically. If it reports that this daemon is still busy, wait for the named work to end, or stop the named pid after the user confirms. If the user runs a `npm start` service or a user service, the call reports that it runs older code: tell the user to stop it and start it again, using the same `POKI_MCP_STATE_DIR`. After that, call `poki_mcp_status` again. Report the installed version and any remaining update notice.
 
