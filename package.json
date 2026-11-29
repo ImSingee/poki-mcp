@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12",
+    "pkg-pr-new": "0.0.94",
     "playwright": "1.65.1"
   },
   "files": [
