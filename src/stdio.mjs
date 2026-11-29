@@ -6,6 +6,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { createServer } from './tools.mjs';
 import { endpointFile } from './config.mjs';
+import { sanitizeClientName } from './pairing/wireless.mjs';
 import { randomUUID } from 'node:crypto';
 import { version } from './build-info.mjs';
 import { ensureDaemon, runningDaemon, olderRelease, sameDaemon } from './daemon-launch.mjs';
@@ -28,6 +29,11 @@ const send = (path, init, to = endpoint) => {
   headers.set('Authorization', `Bearer ${to.token}`);
   headers.set('x-poki-mcp-session', session);
   headers.set('x-poki-mcp-heartbeat-ms', String(heartbeatMs));
+  // The real client's own name, once it has initialized this shim: the daemon names its pairing
+  // advertisement after it. Sanitized first, so the header stays small and the name well-formed
+  // (encodeURIComponent throws on a lone surrogate); encoded, because a name need not be ASCII.
+  const client = sanitizeClientName(clientName());
+  if (client) headers.set('x-poki-mcp-client-name', encodeURIComponent(client));
   // The daemon this shim found; another at the same address answers 421.
   if (to.instance) headers.set('x-poki-mcp-instance', to.instance);
   return fetch(new URL(path, to.url), { ...init, headers });
@@ -143,6 +149,8 @@ async function remoteClient(start) {
   catch (error) { if (!start) throw error; return await (remote ??= connectClient(true)); }
 }
 
+// The name the MCP client introduced itself with, once its initialize reached this shim.
+const clientName = () => { try { return server.server?.getClientVersion?.()?.name; } catch { return undefined; } };
 const server = createServer(async (name, args, extra) => {
   const id = randomUUID();
   const cancel = () => { if (endpoint) void control('/request/cancel', { 'x-poki-request': id }).catch(() => {}); };
