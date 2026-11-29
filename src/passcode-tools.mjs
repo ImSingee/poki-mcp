@@ -27,7 +27,7 @@ export async function runPasscodeTool(name, args, { resolve, stateDir } = {}) {
     const target = await iPhone(resolve, args.device);
     const saved = await hasPasscode(target.id, options);
     const label = target.name && target.name !== target.id ? `${target.name} (${target.id})` : target.id;
-    const now = saved ? 'A passcode is already saved for it; the person can replace or remove it there.' : 'No passcode is saved for it yet.';
+    const now = saved ? 'A passcode is already saved for it; the person can remove it there and save a new one.' : 'No passcode is saved for it yet.';
     return result({ device: target.id, passcode_saved: saved, view: 'ui://poki/passcode' }, `The passcode view for ${label} is shown to the person in clients with MCP Apps. ${now} The person types the passcode in the view; it is saved on the Poki computer and you never receive it. Check passcode_saved in list_devices afterwards. ${elsewhere(target.id)}`);
   }
   let target;
