@@ -20,7 +20,7 @@ function nextStep(host, wireless) {
 async function prepareUsb([id, host, portText = '49152']) {
   const port = Number(portText);
   if (!id || !validId(id) || !validHost(host) || !validPort(port)) throw new Error(usage + ' Connect the trusted iPhone by USB and Wi-Fi first.');
-  const devices = JSON.parse((await exec('python3', [join(root, 'native/devices.py')])).stdout);
+  const devices = JSON.parse((await exec('python3', [join(root, 'native/devices.py')]).catch(error => { if (error.code === 3) return { stdout: '[]' }; throw error; })).stdout);
   if (!devices.some(d => d.id === id && d.connection === 'USB')) throw new Error('The selected iPhone must be connected over USB for initial pairing.');
   const directory = join(stateDir, 'remote', id);
   await mkdir(directory, { recursive: true, mode: 0o700 });

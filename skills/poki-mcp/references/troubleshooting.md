@@ -19,7 +19,7 @@ Run read-only checks before retrying failed actions or modifying local state.
 | Tool | In default `tools/list` | Arguments | Key return fields |
 | --- | --- | --- | --- |
 | `poki_mcp_status` | Yes | `{}` | `implementation` (version string), `commit`, `native_build`, `total_tools`, `devices` count, `approval_mode` (`ask-human`, `host`, or `operator-preapproved`), `approval_covers`, and optional `update` (`version`, `summary`, `url`, `command`). Runs even when the daemon reports outdated code. |
-| `list_devices` | Yes | `{ include_all_simulators?: boolean }` | `devices[]` with `id`, `connection` (`"USB"`, `"RemotePairing"`, or `"Simulator"`), `kind`, `name`, `model`, `osVersion`, `readiness`, `occupied`, or `blocked` and `action` when a phone is locked, untrusted, or unreachable. Includes `default` and `default_note` when exactly one device is listed, and `notice` when `usbmuxd` sees no USB iPhone. |
+| `list_devices` | Yes | `{ include_all_simulators?: boolean }` | `devices[]` with `id`, `connection` (`"USB"`, `"RemotePairing"`, or `"Simulator"`), `kind`, `name`, `model`, `osVersion`, `readiness`, `occupied`, or `blocked` and `action` when a phone is locked, untrusted, or unreachable. Includes `default` and `default_note` when exactly one device is listed, and `notice` when no physical iPhone is listed (`usbmuxd` sees no USB iPhone, or `usbmuxd` is not running). |
 | `get_device_info` | No | `{ device: string, include_settings?: boolean }` | `id`, `name`, `kind`, `connection`, `model` (`ProductType` on USB, such as `iPhone17,1`), `osVersion` (`ProductVersion`), `engine`, `mirror_status`, `screen` (`width`, `height`, `scale`, `units`), and optional `settings` (`appearance`, `text_size`, accessibility flags, unavailable over `RemotePairing`). |
 | `observe_device` | No | `{ device: string, source?: "auto" \| "accessibility" \| "ax" \| "ocr", max_elements?: number, include_offscreen?: boolean, include_image?: boolean }` | Current PNG screenshot (unless `include_image: false`), `foreground` (`pid`, `bundle_id`, `name`), `elements[]` with `ref` and `frame`, `source`, `fallback_reason`, and `prompt` (`warning.kind: "passcode"` or alert buttons when a system prompt blocks the screen). |
 | `list_crashes` | No | `{ device: string, process?: string, kind?: "crash" \| "spin" \| "log" \| "diagnostic" \| "all", limit?: number }` | `source` and `reports[]` (`path`, `name`, `modified`, `kind`). On Linux the device list comes from `pymobiledevice3 crash ls` and carries no modification times. Unavailable over `RemotePairing`. |
@@ -91,6 +91,7 @@ Every device tool takes `device`; there is no selected device.
 
 - `Device <id> is not connected. Use list_devices to see the devices available now.`
 - A `list_devices` `notice` that `usbmuxd` answered but no iPhone is attached over USB.
+- A `list_devices` `notice` that `usbmuxd` is not running, so no iPhone over USB can be seen.
 - Errors starting with `"Remote pairing is unreachable ("` or `"The remote pairing control connection closed: "`, or `"The iPhone refused a new tunnel. Reconnect it to Wi-Fi, then reconnect the device."`
 
 **What you fix yourself (and when to ask before changing service state)**
@@ -100,7 +101,7 @@ Every device tool takes `device`; there is no selected device.
 
 **When user action is required**
 
-- **Missing USB attachment.** Ask the user to connect the iPhone directly with a USB data cable, unlock it, and tap **Trust This Computer**. On Linux, check that `usbmuxd` is running (`systemctl status usbmuxd`) and call `list_devices` again. On macOS, check whether Finder lists the iPhone.
+- **Missing USB attachment.** Ask the user to connect the iPhone directly with a USB data cable, unlock it, and tap **Trust This Computer**. On Linux, check that `usbmuxd` is running (`systemctl status usbmuxd`) and call `list_devices` again. On macOS, check whether Finder lists the iPhone. A phone that `usbmuxd` reaches only over Wi-Fi sync is not listed: Poki reaches a phone without a cable only through `pair_device` (RemotePairing).
 - **`.local` names do not resolve on Linux.** `RemotePairing` hosts given as `.local` names need avahi with nss-mdns on the host. Ask the user to install them or to configure the phone's numeric address instead.
 - **Local Network permission (`No route to host` on macOS 15+).** Ask the user to grant **System Settings > Privacy & Security > Local Network** to the client or terminal that spawned `poki-mcp`.
 

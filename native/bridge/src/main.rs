@@ -560,11 +560,12 @@ fn select_usbmux_device(
     devices: Vec<idevice::usbmuxd::UsbmuxdDevice>,
     udid: &str,
 ) -> Option<idevice::usbmuxd::UsbmuxdDevice> {
-    // A Wi-Fi sync entry can precede the same phone's working cable link.
+    // Only the cable: usbmuxd's network (Wi-Fi sync) links are never used. A phone present
+    // only as a Network entry counts as not connected; wireless use goes through RemotePairing.
     devices
         .into_iter()
         .filter(|device| device.udid == udid)
-        .min_by_key(|device| !matches!(device.connection_type, idevice::usbmuxd::Connection::Usb))
+        .find(|device| matches!(device.connection_type, idevice::usbmuxd::Connection::Usb))
 }
 
 #[cfg(test)]
@@ -633,34 +634,28 @@ mod usbmux_selection_tests {
     }
 
     #[test]
-    fn keeps_the_existing_first_match_when_no_usb_link_is_available() {
-        assert_eq!(
-            select_usbmux_device(vec![wifi("target", 1), wifi("target", 2)], "target")
-                .unwrap()
-                .device_id,
-            1
+    fn a_phone_present_only_over_the_network_counts_as_not_connected() {
+        assert!(
+            select_usbmux_device(vec![wifi("target", 1), wifi("target", 2)], "target").is_none()
         );
-        assert_eq!(
+        assert!(
             select_usbmux_device(
                 vec![device("target", 3, Connection::Unknown("other".into()))],
                 "target"
             )
-            .unwrap()
-            .device_id,
-            3
+            .is_none()
         );
     }
 
     #[test]
-    fn never_selects_another_phone_or_changes_the_first_equal_priority_match() {
-        assert_eq!(
+    fn never_selects_another_phone_or_changes_the_first_usb_match() {
+        assert!(
             select_usbmux_device(
                 vec![device("other", 1, Connection::Usb), wifi("target", 2)],
                 "target"
             )
-            .unwrap()
-            .device_id,
-            2
+            .is_none(),
+            "the target phone's network-only link is not selected"
         );
         assert!(
             select_usbmux_device(vec![device("other", 1, Connection::Usb)], "target").is_none()
@@ -706,7 +701,8 @@ async fn execute(udid: &str, request: Request) -> Result<Value> {
     ) {
         let result = async {
             let mut mux = UsbmuxdConnection::default().await?;
-            let device = mux.get_device(udid).await?;
+            let device = select_usbmux_device(mux.get_devices().await?, udid)
+                .ok_or(idevice::IdeviceError::DeviceNotFound)?;
             let provider = device.to_provider(UsbmuxdAddr::from_env_var()?, "poki-mcp");
             match request {
                 Request::InstallApp {
