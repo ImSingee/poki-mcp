@@ -1281,61 +1281,60 @@ async fn type_passcode(keyboard: &mut Keyboard, passcode: &str) -> Result<()> {
     Ok(())
 }
 
-/// Types the saved passcode on the lock screen, only once its entry is confirmed in front:
-/// anywhere else the characters would land in a visible field.
+/// The phone as passcode::enter uses it: tree reads, and the HID keyboard once typing starts.
+struct LockScreen<'a> {
+    adapter: &'a mut idevice::tcp::handle::AdapterHandle,
+    rsd: &'a mut RsdHandshake,
+    keyboard: Option<Keyboard>,
+}
+
+impl passcode::Phone for LockScreen<'_> {
+    async fn read_tree(&mut self) -> Option<Value> {
+        ax::read_tree_with_timeout(self.adapter, self.rsd, false, Duration::from_secs(8))
+            .await
+            .ok()
+    }
+    async fn type_passcode(&mut self, passcode: &str) -> Result<()> {
+        if self.keyboard.is_none() {
+            self.keyboard = Some(Keyboard::connect(self.adapter, self.rsd).await?);
+        }
+        type_passcode(self.keyboard.as_mut().unwrap(), passcode).await
+    }
+    async fn press_return(&mut self) -> Result<()> {
+        let keyboard = self.keyboard.as_mut().ok_or("the keyboard is not connected")?;
+        chord(keyboard, 0x28, &[]).await
+    }
+}
+
+/// Types the saved passcode into the lock screen's passcode entry the agent brought up, only once
+/// that entry is confirmed in front: anywhere else the characters would land in a visible field.
 async fn enter_passcode(
     adapter: &mut idevice::tcp::handle::AdapterHandle,
     rsd: &mut RsdHandshake,
     passcode: &str,
 ) -> Result<Value> {
-    let refused = |why: &str| {
-        not_sent_error(format!(
-            "Nothing was entered: {why}. Inspect the phone; do not automatically retry."
-        ))
+    let mut phone = LockScreen {
+        adapter,
+        rsd,
+        keyboard: None,
     };
-    let read = Duration::from_secs(8);
-    let before = ax::read_tree_with_timeout(adapter, rsd, false, read).await.ok();
-    let entry = match passcode::before_wake(before.as_ref()).map_err(refused)? {
-        passcode::Before::FieldReady => passcode::Entry::EmptyField,
-        passcode::Before::Wake { keypad_allowed } => {
-            // Home brings up the lock screen's passcode entry, fresh and empty, as in the example.
-            let mut buttons = Indigo::connect_rsd(adapter, rsd)
-                .await
-                .map_err(not_sent_error)?;
-            let (code, duration) = button_usage("home")?;
-            buttons.send_button(0x0c, code, ButtonState::Down).await?;
-            tokio::time::sleep(Duration::from_millis(duration)).await;
-            buttons.send_button(0x0c, code, ButtonState::Up).await?;
-            drop(buttons);
-            tokio::time::sleep(Duration::from_millis(2000)).await;
-            let tree = ax::read_tree_with_timeout(adapter, rsd, false, read)
-                .await
-                .map_err(|_| refused("Home was pressed, but the lock screen could not be read afterwards"))?;
-            passcode::after_wake(&tree, keypad_allowed).map_err(refused)?
-        }
+    let outcome = passcode::enter(&mut phone, passcode).await;
+    let cleanup = match phone.keyboard.as_mut() {
+        Some(keyboard) => keyboard.close().await,
+        None => Ok(()),
     };
-    let mut keyboard = Keyboard::connect(adapter, rsd).await?;
-    let outcome = type_passcode(&mut keyboard, passcode).await;
-    // Return is pressed only while the lock screen is still in front: typed text in a
-    // field goes nowhere without it.
-    // A passcode field waits for Return; the keypad submits 4- and 6-digit codes by itself.
-    let needs_return = passcode::needs_return(&entry, passcode);
-    let submitted = async {
-        outcome?;
-        if needs_return {
-            let still = ax::read_tree_with_timeout(adapter, rsd, false, Duration::from_secs(8)).await;
-            if still.as_ref().ok().is_some_and(passcode::springboard_in_front) {
-                chord(&mut keyboard, 0x28, &[]).await?;
-                return Ok(true);
-            }
+    let typed = match outcome {
+        Ok(typed) => typed,
+        Err(passcode::Failure::Refused(why)) => {
+            return Err(not_sent_error(format!(
+                "Nothing was entered: {why}. Inspect the phone; do not automatically retry."
+            )));
         }
-        Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(false)
-    }
-    .await;
-    let cleanup = keyboard.close().await;
-    let return_pressed = submitted?;
+        Err(passcode::Failure::Failed(error)) => return Err(error),
+    };
     cleanup?;
-    let instruction = if needs_return && !return_pressed {
+    let return_pressed = typed.return_pressed;
+    let instruction = if typed.needs_return && !return_pressed {
         "The passcode was typed on the lock screen, but Return was not pressed because the lock screen was no longer confirmed in front. Check the screen before reporting success; do not automatically retry."
     } else {
         "The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry."
