@@ -123,6 +123,25 @@ node bin/call.mjs list_elements '{"device":"YOUR_DEVICE_NAME_OR_ID","source":"ac
 
 To use a physical iPhone, first pair it with your Mac over USB. After that, keep both devices on the same local network with the phone unlocked. See [Physical iPhone setup](physical-iphone.md).
 
+## Preview packages
+
+Every pull request and every commit on `master` is published as a preview package on [pkg.pr.new](https://pkg.pr.new) by `.github/workflows/preview.yml`. A preview package carries prebuilt native helpers (`poki-native`, `ocr`, `idevice-tools`, `idevice_id`, and on macOS `simulator`), so it needs no Rust toolchain and no `./bin/setup` build. The runtime requirements of your host still apply: Node.js 24+, `ffmpeg` and `ffprobe`, and the host tools in [Requirements](#requirements) or [LINUX.md](../LINUX.md).
+
+Replace `<ref>` with a pull request number, a short commit SHA, or `master`. Run it directly:
+
+```sh
+npx -y https://pkg.pr.new/ImSingee/poki-mcp@<ref> mcp
+```
+
+Or add it to a project and run its command:
+
+```sh
+pnpm add https://pkg.pr.new/ImSingee/poki-mcp@<ref>
+pnpm exec poki mcp
+```
+
+Preview packages cover Linux on x64 and arm64 with glibc 2.35 or newer (built on Ubuntu 22.04) and macOS on Apple silicon. They do not cover Intel Macs or musl-based Linux such as Alpine; build those hosts from source. A preview is built from unreviewed code, so install a pull request's preview only when you trust that change.
+
 ## Fix common problems
 
 | What you see | What to do |

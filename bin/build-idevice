@@ -1,0 +1,23 @@
+#!/bin/sh
+# Fetches jkcoxson/idevice at the pinned revision into .deps/idevice and builds
+# idevice-tools and idevice_id. bin/setup runs it after its prerequisite checks;
+# the preview workflow (.github/workflows/preview.yml) runs it to build the
+# prebuilt binaries. Needs git and cargo.
+set -eu
+project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+idevice_dir="$project_dir/.deps/idevice"
+revision=89702099f4d7552f704f93b4526756abda319ceb
+mkdir -p "$project_dir/.deps"
+if [ ! -e "$idevice_dir" ]; then
+  git clone https://github.com/jkcoxson/idevice.git "$idevice_dir"
+  git -C "$idevice_dir" checkout --detach "$revision"
+fi
+if [ ! -d "$idevice_dir/.git" ] || [ "$(git -C "$idevice_dir" rev-parse HEAD)" != "$revision" ]; then
+  echo 'The existing .deps/idevice checkout is not the required revision; it was left unchanged.' >&2
+  exit 1
+fi
+if [ -n "$(git -C "$idevice_dir" status --porcelain)" ]; then
+  echo 'The existing .deps/idevice checkout has local changes; it was left unchanged. Use an unmodified checkout of the pinned revision.' >&2
+  exit 1
+fi
+(cd "$idevice_dir" && cargo build --locked --release -p idevice-tools --bin idevice-tools --bin idevice_id -j 4)

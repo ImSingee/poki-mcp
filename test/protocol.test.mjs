@@ -3,7 +3,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root } from '../src/config.mjs';
@@ -297,4 +297,42 @@ test('bin/setup on Linux notes a missing usbmuxd or tesseract without failing on
   assert.doesNotMatch(setup.stderr, /Missing prerequisite: (usbmuxd|tesseract)/);
   assert.match(setup.stderr, /Note: usbmuxd is not installed\. It is needed only for iPhones connected over USB.*pair_device works without it/);
   assert.match(setup.stderr, /Note: tesseract is not installed\. Without it OCR is unavailable/);
+});
+
+// bin/setup and the preview workflow share bin/build-idevice. Stub git and cargo stand in for the
+// clone and the build, so the revision and clean-tree checks run on any host without the network.
+test('bin/build-idevice builds only an unmodified checkout of the pinned idevice revision', { timeout: 20000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poki-build-idevice-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = await readFile(join(root, 'bin/build-idevice'), 'utf8');
+  const revision = script.match(/^revision=([0-9a-f]{40})$/m)[1];
+  const stubs = join(dir, 'stubs');
+  await mkdir(stubs);
+  await writeFile(join(stubs, 'git'), '#!/bin/sh\necho "git $*" >> "$LOG"\ncase "$1" in\n  clone) mkdir -p "$3/.git" ;;\n  -C) case "$3" in rev-parse) echo "$FAKE_REV" ;; status) printf "%s" "$FAKE_STATUS" ;; esac ;;\nesac\n', { mode: 0o755 });
+  await writeFile(join(stubs, 'cargo'), '#!/bin/sh\necho "cargo $(pwd -P) $*" >> "$LOG"\n', { mode: 0o755 });
+  const run = async (name, fake) => {
+    const project = join(dir, name);
+    await mkdir(join(project, 'bin'), { recursive: true });
+    await writeFile(join(project, 'bin/build-idevice'), script, { mode: 0o755 });
+    const log = join(project, 'log');
+    await writeFile(log, '');
+    const result = spawnSync(join(project, 'bin/build-idevice'), { env: { PATH: `${stubs}:/usr/bin:/bin`, LOG: log, ...fake }, encoding: 'utf8' });
+    return { ...result, log: await readFile(log, 'utf8'), idevice: join(await realpath(project), '.deps/idevice') };
+  };
+
+  const clean = await run('clean', { FAKE_REV: revision, FAKE_STATUS: '' });
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.log, /^git clone https:\/\/github\.com\/jkcoxson\/idevice\.git .*\/clean\/\.deps\/idevice$/m);
+  assert.match(clean.log, new RegExp(`^git -C .*/clean/\\.deps/idevice checkout --detach ${revision}$`, 'm'));
+  assert.ok(clean.log.includes(`cargo ${clean.idevice} build --locked --release -p idevice-tools --bin idevice-tools --bin idevice_id -j 4\n`), clean.log);
+
+  const moved = await run('moved', { FAKE_REV: '0'.repeat(40), FAKE_STATUS: '' });
+  assert.equal(moved.status, 1);
+  assert.match(moved.stderr, /not the required revision; it was left unchanged/);
+  assert.doesNotMatch(moved.log, /^cargo /m);
+
+  const dirty = await run('dirty', { FAKE_REV: revision, FAKE_STATUS: ' M idevice/src/lib.rs' });
+  assert.equal(dirty.status, 1);
+  assert.match(dirty.stderr, /has local changes; it was left unchanged/);
+  assert.doesNotMatch(dirty.log, /^cargo /m);
 });
