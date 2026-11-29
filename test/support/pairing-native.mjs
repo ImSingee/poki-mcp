@@ -9,7 +9,8 @@
 //   the input ops the screen view sends (logged, answered as sent). While \`remote.streamDown\` is
 //   set, the phone's media session is down behind the open subscription: no frames, and a
 //   subscriber that asked for status gets a down record, then a live record and a key frame when
-//   it is cleared. \`remote.inputDelayMs\` holds every input's answer back that long.
+//   it is cleared. \`remote.stillScreen\` sends nothing and no status, as a still screen on a live session.
+//   \`remote.inputDelayMs\` holds every input's answer back that long.
 export const pairingNative = `#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -56,6 +57,8 @@ if (mode === '--remote-server') {
           const outage = Boolean(config().remote?.streamDown);
           if (outage && !down) { down = true; status({ media: 'down', error: 'The iPhone\\'s screen video stopped. Remote pairing is unreachable (192.0.2.10:49152: No route to host (os error 65)).' }); }
           if (outage) return;
+          // stillScreen: the phone's session is up and the screen does not change, so it sends nothing.
+          if (config().remote?.stillScreen) return;
           // Back: live first, then the new session's key frame.
           if (down) { down = false; at = 0; status({ media: 'live' }); }
           const frame = frames[at % frames.length], parameters = Buffer.from(frame.config ?? '', 'base64'), data = Buffer.from(frame.data, 'base64');
