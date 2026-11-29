@@ -2,7 +2,7 @@
 
 ## 1. Project summary
 
-Poki MCP is a Node.js MCP daemon (`src/daemon.mjs`) plus a stdio bridge (`src/stdio.mjs`) that lets MCP clients operate a physical iPhone, with a Rust device bridge in `native/bridge/` and a standalone terminal agent in `agent/`. User-facing UI is MCP Apps views under `src/views/` (for example `src/views/pairing.html`, served as `ui://poki/pairing`). There is no web app or dev server.
+Poki MCP is a Node.js MCP daemon (`src/daemon.mjs`) plus a stdio bridge (`src/stdio.mjs`) that lets MCP clients operate a physical iPhone, with a Rust device bridge in `native/bridge/`. User-facing UI is MCP Apps views under `src/views/` (for example `src/views/pairing.html`, served as `ui://poki/pairing`). There is no web app or dev server.
 
 ## 2. Environment
 

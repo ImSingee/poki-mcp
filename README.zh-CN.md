@@ -70,8 +70,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 > **注意：** Poki 操控的是你的真实 iPhone。你让它发消息或付款，它真会执行。屏幕内容会被发送到你配置的模型服务。敏感工具（安装应用、打开链接、剪贴板）需要批准。有显示环境时，Poki 通过 `zenity` 对话框询问。在没有显示环境的 Linux 主机上，它以 `host` 模式运行：不弹对话框，由你的 MCP 客户端决定。LobeHub 默认不经询问就运行 MCP 工具（`auto`），所以请在它的连接器设置里把这些工具设为需要批准。见[批准说明](docs/tools.md#approval--clipboard-behavior)。
 
-**Poki Agent。** 独立终端智能体在 Linux 上同样可用（`npm ci --prefix agent`，然后 `poki login`），见[运行 Poki Agent](agent/README.md)。唯一的例外是 iMessage 通道：它需要 BlueBubbles 服务器，而后者本身需要一台 Mac。Telegram 通道则没有问题。
-
 **无线。** 通过 Tailscale 或局域网的远程使用（RemotePairing）已内建于桥接程序、与平台无关。iOS 27+ 的首次配对可以用 `node bin/prepare-remote.mjs --wireless` 无线创建；更早的系统仍走 USB bootstrap。[remote-iphone.md](docs/remote-iphone.md) 中的步骤同样适用，只需换成本仓库的状态目录。Tailscale 这条路线本身尚未在 Linux 主机上实测——不过同一套 RemotePairing 机制已在这里通过局域网验证（用 iPhone 的局域网地址代替 Tailscale 地址），此后在家使用就不再需要数据线。
 
 ## 真机验证情况
@@ -103,7 +101,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 | --- | --- |
 | Linux 移植说明（范围、与上游的差异） | [LINUX.md](LINUX.md) |
 | 安装与故障排查 | [安装指南](docs/install.md) |
-| Poki Agent 与通道 | [运行 Poki Agent](agent/README.md) |
 | MCP 工具参考 | [工具行为](docs/tools.md) |
 | 环境变量与会话 | [配置](docs/configuration.md) |
 | USB 配对、开发者模式与 Wi-Fi | [物理 iPhone 设置](docs/physical-iphone.md) |
@@ -130,6 +127,5 @@ Poki 以 [AGPL-3.0-only 许可证](LICENSE)开源。
 ## 致谢
 
 <p align="center">
-  <img src="docs/images/acknowledgments.png" width="860" alt="构建于开源之上：pi、idevice、idb、BlueBubbles、Hermes Agent、MCP SDK、sharp 与 FFmpeg"><br>
-  <sub>开源致谢：<a href="https://github.com/earendil-works/pi">pi</a> | <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/BlueBubblesApp/bluebubbles-server">BlueBubbles</a> | <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
+  <sub>开源致谢：<a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
 </p>

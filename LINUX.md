@@ -7,10 +7,10 @@ software tunnel, RemoteXPC/RSD, the accessibility audit service and
 CoreDevice HID) is platform-independent, so the port is a set of small
 host-side adaptations, not a rewrite. The port took upstream `main`
 once more on 2026-11-27 (commit `0719803`) and has diverged from it
-since. It carries the MCP daemon, the Rust bridge and Poki Agent;
-upstream's Poki iPhone app, Poki Setup installer, voice bridge and
-release pipeline are not part of it. It stays AGPL-3.0-only, like
-upstream.
+since. It carries the MCP daemon and the Rust bridge; upstream's
+standalone Poki Agent and its messaging channels, the Poki iPhone app,
+Poki Setup installer, voice bridge and release pipeline are not part
+of it. It stays AGPL-3.0-only, like upstream.
 
 ## Scope
 
@@ -22,12 +22,10 @@ Works on Linux:
   typing, app list/launch, and the rest of the bridge-backed tool set
 - Remote connections (the upstream Tailscale/RemotePairing path lives in
   the bridge and is not macOS-specific)
-- The Telegram and terminal channels of Poki Agent
 
 Not supported on Linux:
 
 - The iOS Simulator (there is no iOS Simulator for Linux)
-- The iMessage channel (its gateway is a macOS app)
 - `build_and_run` (building an iOS app requires Xcode)
 
 ## Requirements
@@ -272,9 +270,7 @@ Host: Arch Linux (x86_64), usbmuxd 1.1.1, Node.js 24.22, pymobiledevice3
 | Screenshot prompt check through OCR (tesseract recognizer as `build/ocr`; reports `checked`, and flows that force an OCR read such as `hide_keyboard` work) | works |
 | `npm test` | every test file passes on its own; see the note below |
 
-Test-suite note: the full suite also needs the agent dependencies
-(`npm ci --prefix agent`), which the update tests exercise through the
-CLI. Every test file passes on the reference host (136 tests in
+Test-suite note: every test file passes on the reference host (136 tests in
 total). An earlier revision of this note blamed 9 failing
 coordination tests on timing; they were in fact two porting gaps —
 the app-management paths called the macOS-only `plutil` and `ditto`,

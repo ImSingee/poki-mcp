@@ -120,7 +120,7 @@ Every device tool takes `device`; there is no selected device.
 
 **When user action is required**
 
-- **Locked phone.** Ask the user to unlock the iPhone manually (unless Poki Agent's host `unlock_device` was already configured by the user for a verified `iPhone17,1` portrait 6-digit passcode setup). Never ask for or enter the passcode yourself.
+- **Locked phone.** If `list_devices` reports `passcode_saved: true`, bring up the passcode entry and call `enter_passcode` once, as the skill's locked-iPhone section describes. Otherwise ask the user to unlock the iPhone manually or to save the passcode in the screen panel. Never ask for the passcode in chat or type it yourself.
 - **Declined approval.** Nothing ran. Ask the user whether to try again before resending the gated step. In `host` mode, ask the user in the conversation instead of calling `request_human_action`.
 
 Done when the task succeeds on a fresh screen read, or when you have confirmed the failure requires user action.
@@ -139,7 +139,7 @@ Never print environment variables, and never paste or upload raw contents from:
 
 - `POKI_MCP_STATE_DIR/mcp.json` (contains the local daemon bearer `token`) or a configured `POKI_MCP_TOKEN`
 - `POKI_MCP_STATE_DIR/remote/<UDID>/pairing.plist`
-- `~/.pi/agent/auth.json` or any model API key, Apple Account email, password, two-factor verification code, Team ID, or iPhone passcode
+- Any model API key or credentials file, Apple Account email, password, two-factor verification code, Team ID, or iPhone passcode
 - Device UDIDs, serial numbers, phone and computer names, usernames in local file paths (such as `/home/<username>/...` or `/Users/<username>/...`), Wi-Fi network names (SSIDs), IP addresses, phone numbers, and private screen or chat contents
 
 When the user wants a written report, keep observations separate from inferences, quote exact error strings, include the version and commit from `poki_mcp_status`, and show the full draft to the user before sharing it anywhere.

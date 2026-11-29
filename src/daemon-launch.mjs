@@ -136,7 +136,7 @@ async function lockHolder() {
 
 // The environment an automatically started daemon gets. It outlives the client that started it and
 // serves every other client of this state directory, so it takes only what it and the host tools it
-// runs need: never the starting client's secrets (POKI_IPHONE_PASSCODE, model API keys, tokens).
+// runs need: never the starting client's secrets (model API keys, tokens, passwords, passcodes).
 // POKI_DAEMON_ENV names further variables to pass, comma-separated, except those that must never
 // reach it (refusedExtra).
 const systemEnv = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LANGUAGE', 'TZ',
@@ -161,7 +161,7 @@ export const daemonSettings = new Set(['POKI_ALLOW_PLAINTEXT_BIND', 'POKI_BIND_H
   'POKI_STUN_URL', 'POKI_RTC_ADDRESSES', 'POKI_TURN_URL', 'POKI_TURN_SECRET', 'POKI_TURN_TTL_SECONDS']);
 // Never passed, even when POKI_DAEMON_ENV names them: the client's secrets and the shim's own
 // variables (POKI_PARENT_PID would make the detached daemon stop on its parent check).
-const shimOnly = new Set(['POKI_IPHONE_PASSCODE', 'POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_DAEMON_ENV', 'POKI_MCP_AUTOSTART', 'POKI_MCP_HEARTBEAT_MS']);
+const shimOnly = new Set(['POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION', 'POKI_DAEMON_ENV', 'POKI_MCP_AUTOSTART', 'POKI_MCP_HEARTBEAT_MS']);
 // A secret is named by one of its _-separated words (OPENAI_API_KEY, POKI_TURN_SECRET), not by a part of
 // one (KEYBOARD_LAYOUT).
 const secretWords = new Set(['KEY', 'APIKEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PASSCODE', 'CREDENTIAL', 'CREDENTIALS']);

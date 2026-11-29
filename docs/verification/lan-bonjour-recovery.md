@@ -47,12 +47,8 @@ re-pairing occurred between each connected baseline and its post-switch requests
 | Scenario | Result |
 | --- | --- |
 | Explicit reconnect after address change | Wireless baseline read: 109 ms. First post-switch request, `reconnect`: success in 768 ms. Following `device_info`: success in 172 ms. |
-| Poki Agent task after another address change | CLI autonomously navigated Settings → General → About and read iOS 27.2; independent Agent verification passed. Total: 85.404 s, 4 tool calls, 1 navigation error recovered without intervention. |
 
 The explicit-reconnect test used native requests through Poki's transport wrapper.
-The Agent test used the final implementation through an isolated daemon, with no
-manual reconnect or supplemental phone actions after the switch. The navigation
-error was a lookup for General while Settings was still on the Wi-Fi page.
 
 ## Limits
 

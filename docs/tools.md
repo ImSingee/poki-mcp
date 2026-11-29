@@ -68,8 +68,6 @@ Every tool that acts on a device takes a required `device`: an id from `list_dev
 
 Consecutive device calls do not require `acquire_device`. An explicit lease remains available for sessions that need exclusive access across several calls. Another session's lease can still block access.
 
-Poki Agent starts its own stdio process with `POKI_MCP_TOOLS=all`. Its existing tool allowlist determines which tools reach its model.
-
 ### Computer-use profile: look and do
 
 `POKI_TOOL_PROFILE=cua` lists only `look`, `do`, `list_apps`, `list_devices` and `poki_mcp_status`, plus the [pairing tools](#pair-iphones-over-wi-fi) every profile lists, with short server instructions. `look` and `do` take a required `device`, like every device tool. It works the way desktop computer-use tools do: `do` runs a list of actions in order (tap by element number or point, type, key, swipe, scroll_to, long_press, drag, pinch, button, launch, wait), waits a short fixed time after the last one, and reads the screen once; `look` reads it without acting. Each answer lists the screen's elements with numbers for the next call, marks the ones that are new since the previous read, names what disappeared, and attaches a screenshot. There is no verdict: the model decides what happened from the elements and the picture.
@@ -139,7 +137,7 @@ The pairing view follows the pairing and each phone's developer-image job separa
 
 Poki serves MCP Apps views as `ui://poki/*` resources (`text/html;profile=mcp-app`). The stdio process answers `resources/list` and `resources/read` itself, so a host can load a view before Poki's service runs. Each view is one self-contained HTML file in `src/views/`; the `@modelcontextprotocol/ext-apps` App bundle is inlined when the resource is read. Views make no network requests of their own (empty CSP domain lists); everything goes through the host's `tools/call`.
 
-`tools/list` carries each tool's `_meta`: `ui.resourceUri` (and the older `ui/resourceUri`) for the tool that opens a view, `ui.visibility` (`["model", "app"]`, or `["app"]` for tools only a view calls), and `lobehub/ui.preferredModelDisplayMode`. App-only tools are listed too. An MCP Apps host that applies `ui.visibility` (LobeHub with `mcp_apps` does) hides them from the model; a client that does not ignores `_meta` and shows them like any tool. Poki Agent leaves them out. Hosts without MCP Apps get the same results as text and structured content. See [Use Poki from LobeHub](lobehub.md).
+`tools/list` carries each tool's `_meta`: `ui.resourceUri` (and the older `ui/resourceUri`) for the tool that opens a view, `ui.visibility` (`["model", "app"]`, or `["app"]` for tools only a view calls), and `lobehub/ui.preferredModelDisplayMode`. App-only tools are listed too. An MCP Apps host that applies `ui.visibility` (LobeHub with `mcp_apps` does) hides them from the model; a client that does not ignores `_meta` and shows them like any tool. Hosts without MCP Apps get the same results as text and structured content. See [Use Poki from LobeHub](lobehub.md).
 
 ## Live screen
 
@@ -276,10 +274,6 @@ Accessibility can miss changes that affect only pixels, such as Calculator's dis
 | Batches | `run_code` | Run an async JavaScript function on an isolated worker, calling device tools on the devices named in `devices` with `await tools.<name>(args)`, so the code loops, filters and decides each next step from the results in one call instead of a model round trip per step. |
 
 `run_code` is in the complete catalog, not the default `tools/list`, so it is reached by name or after `POKI_MCP_TOOLS=all`. `devices` lists the 1 to 8 devices the script may use. Every `tools.<name>(...)` call names its `device`, which must be one of them, and the script holds the input lock of exactly those devices while it runs. The sandbox exposes only `tools`, `input` and `console`: no require, file system, network, process or timers. A tool error throws and the code can catch it; an action receipt with `sent=false` or an unknown outcome stops the script and returns the steps already run, as `batch_commands` does; cancellation and timeout also stop it and cancel the device call in progress. The result lists every tool call with its name, elapsed time and receipt. Default limits are 120 seconds and 60 tool calls, set with `timeout_seconds` and `max_tool_calls`. Use it for predictable multi-step work such as scrolling until something appears and then reading it; use a single tool for a one-step action, and return to the model when the next step needs visual judgement.
-
-## Agent skills
-
-[Unlock an iPhone](../agent/skills/iphone-unlock/SKILL.md) packages an authorized passcode workflow, a calibrated portrait keypad, and a native helper that keeps one connection open for the entire input sequence. Poki Agent loads this skill and exposes the host-side `unlock_device` tool when the user has configured a passcode locally. It requires Poki device ownership; it does not add an MCP tool. The skill documents the physical-device evidence and supported layout.
 
 ## Coordinates, Screenshots, and Recordings
 
