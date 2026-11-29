@@ -60,6 +60,11 @@ export class Flow {
       this.waitingKey = false;
       return { frames: [latest], discontinuity, recover };
     }
+    // A viewer with no credit left (it stopped acknowledging, or never did) is sent nothing, so it
+    // asks for nothing either: a key frame it cannot receive would only restart the phone's media
+    // session, which input shares, again and again.
+    const room = Math.min(credit, maxFrames, WINDOW_FRAMES - (this.sent - this.acked));
+    if (room < 1 || this.inFlightBytes() >= WINDOW_BYTES) return { frames: [], discontinuity, recover };
     let pending = this.waitingKey ? undefined : track.since(this.sent);
     if (pending?.length && pending[0].seq !== this.sent + 1) pending = undefined;
     // Never replay a stale backlog: drop the chain and start again at a key frame.
@@ -74,7 +79,6 @@ export class Flow {
       // A long chain behind the only key frame: also ask for a fresh one.
       if (pending.length > 30) recover = true;
     }
-    const room = Math.min(credit, maxFrames, WINDOW_FRAMES - (this.sent - this.acked));
     const frames = [];
     let bytes = 0;
     const windowLeft = WINDOW_BYTES - this.inFlightBytes();

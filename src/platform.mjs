@@ -3,7 +3,7 @@ import { flagOn } from './element-flags.mjs';
 import { containsImage } from './uti.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { execute, pause, checkWork, signal, deadline, stopped, stoppingReason, phase } from './work.mjs';
+import { execute, pause, checkWork, signal, deadline, stopped, stoppingReason, phase, timingCount } from './work.mjs';
 import { access, chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { constants, readFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
@@ -300,12 +300,13 @@ async function launch(ctx, target, args) {
       // The app can take a moment to come to the front, and a warm bridge reads in milliseconds, so the
       // foreground is polled for a grace period rather than a fixed number of reads.
       const launchedAt = performance.now();
-      await phase('foreground_verification', () => deadline(tunneled ? 20000 : 8000, async () => {
+      const front = await phase('foreground_verification', () => deadline(tunneled ? 20000 : 8000, async () => {
         let lastError = new Error('The launched app did not become the observed foreground.');
         for (let attempt = 0; attempt < 3 || performance.now() - launchedAt < foregroundGraceMs; attempt++) {
           try {
+            const started = performance.now(), observedAt = new Date().toISOString(), timings = timingCount();
             const tree = await deadline(tunneled ? 6000 : 2500, () => phase('foreground_query', () => ctx.bridge({ op: 'ax', include_offscreen: false })));
-            if (tree.foreground?.pid === launched.pid) return;
+            if (tree.foreground?.pid === launched.pid) return { tree, started, observedAt, timings };
           } catch (error) {
             checkWork();
             if (error.name !== 'TimeoutError') throw error;
@@ -316,6 +317,14 @@ async function launch(ctx, target, args) {
         throw lastError;
       }));
       const foregroundAfterMs = Math.round(performance.now() - launchedAt);
+      // The read that saw the app in front is the screen's latest: the read back below (or a batch's
+      // next step) starts from it rather than reading the same screen again. A batch step adopts it
+      // only with the screen's size known: finding the size takes a screenshot, which the read back
+      // takes anyway but a batch's launch step does not.
+      if (!ctx.inBatch || ctx.size?.device === target.id) {
+        try { await ctx.adoptTree?.(target, front.tree, front); }
+        catch (error) { if (stopped(error)) throw error; }
+      }
       (ctx.launchedPids ??= new Map()).set(`${target.id} ${bundle}`, launched.pid);
       const resumed = !terminate && known.includes(launched.pid);
       // A physical launch has no readiness wait, so the screen it shows (a first-run sheet, say) is read back here.
