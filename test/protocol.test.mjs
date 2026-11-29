@@ -99,8 +99,8 @@ test('stdio reaches the authenticated local MCP service and rejects an absent de
     const fullNames = full.tools.map(tool => tool.name);
     for (const gone of ['select_device']) assert.ok(!fullNames.includes(gone), `${gone} is gone`);
     await assert.rejects(client.callTool({ name: 'select_device', arguments: { device: 'fixture-phone' } }), /Tool select_device not found/);
-    // show_screen without a device opens the screen panel, where the person picks the iPhone.
-    for (const tool of full.tools.filter(tool => tool.inputSchema.properties?.device && !['list_devices', 'cancel_device', 'pair_device', 'show_screen'].includes(tool.name))) {
+    // show_screen and save_passcode without a device open their views, where the person picks the iPhone.
+    for (const tool of full.tools.filter(tool => tool.inputSchema.properties?.device && !['list_devices', 'cancel_device', 'pair_device', 'show_screen', 'save_passcode'].includes(tool.name))) {
       assert.ok(tool.inputSchema.required?.includes('device'), `${tool.name} requires device`);
     }
     assert.deepEqual(full.tools.find(tool => tool.name === 'run_code').inputSchema.required.sort(), ['code', 'devices']);
@@ -163,7 +163,7 @@ test('an all-profile HTTP service still lets each stdio client choose its own li
   assert.equal(full.tools.length, 79);
   assert.deepEqual(await f.a.listTools(), full);
   const defaultClient = await f.connect('');
-  assert.equal((await defaultClient.listTools()).tools.length, 44);
+  assert.equal((await defaultClient.listTools()).tools.length, 45);
   assert.deepEqual(await httpClient.listTools(), full);
   assert.equal(value(await defaultClient.callTool({ name: 'wait', arguments: { device: 'fixture-phone', seconds: 0 } })).waited, 0);
 });
