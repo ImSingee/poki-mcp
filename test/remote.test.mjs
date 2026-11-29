@@ -159,3 +159,19 @@ server.listen(process.argv[4], () => console.log(JSON.stringify({ready:true})));
   await f.until(log => log.includes('"op":"device_info"'));
   assert.ok((await f.events()).some(e => e.helper === 'started'));
 });
+
+test('a RemotePairing helper that lost Local Network access on macOS gets an action naming the Poki daemon to stop', async () => {
+  const { blockedAction } = await import('../src/device.mjs');
+  const device = { id: 'remote-phone', remote: '/state/remote/remote-phone/config.json' };
+  const usual = 'Keep the iPhone unlocked and check its configured address. For Bonjour, keep both devices on the same LAN; for Tailscale, keep both connected and return the iPhone to Wi-Fi to establish a new session.';
+  // The helper's error for "No route to host" on macOS (native/bridge/src/remote.rs).
+  const stale = 'Remote pairing is unreachable ([fe80::1%en0]:49152: No route to host (os error 65)). Keep the iPhone unlocked and check its configured address or Bonjour name; for Tailscale, keep both devices connected. If other programs on this Mac reach the iPhone, the Poki service may have lost macOS Local Network access after the app that started it quit: stop the Poki daemon and this RemotePairing helper (pid 4242); both start again on the next call.';
+  const action = blockedAction(device, stale, 'darwin', 777);
+  assert.match(action, /lost macOS Local Network access after the app that started it quit/);
+  assert.match(action, /Stop the Poki daemon \(pid 777\) and the RemotePairing helper the error names; both start again on the next call\./);
+  assert.ok(action.endsWith(usual));
+  // Linux, and other failures, keep the usual action.
+  assert.equal(blockedAction(device, stale, 'linux', 777), usual);
+  assert.equal(blockedAction(device, 'Remote pairing is unreachable (192.0.2.10:49152: Connection refused (os error 61)).', 'darwin', 777), usual);
+  assert.equal(blockedAction({ id: 'usb-phone' }, stale, 'darwin', 777), 'Keep the device connected and unlocked, trust this Mac, and enable Developer Mode / UI Automation.');
+});

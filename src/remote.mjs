@@ -249,10 +249,14 @@ export async function nativeRequest(target, request, { timeoutMs = 120000 } = {}
 // the helper's reply once subscribed; then onFrame receives each frame until either side closes
 // (`closed` resolves). Frames: u32 length | u8 flags | u64 seq | u64 pts_us | u16 config length |
 // config | Annex-B (native/bridge/src/video.rs).
+// The subscription asks for status records too: flag 8, the same header, and a JSON body,
+// { media: 'down', error } when the phone's media session is down (the helper reopens it while
+// this subscription stays open) and { media: 'live' } when frames flow again. onStatus receives
+// them. A helper from before status records ignores the request and sends frames only.
 // The helper opens the phone's media session before it replies, which can take as long as opening
 // a tunnel (25 s). A helper that never replies, or a caller that gives up, ends the attempt.
 export const SUBSCRIBE_TIMEOUT_MS = 40000;
-export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUBSCRIBE_TIMEOUT_MS } = {}) {
+export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUBSCRIBE_TIMEOUT_MS, onStatus } = {}) {
   signal?.throwIfAborted();
   const { socket } = await socketFor(target);
   let buffer = Buffer.alloc(0), stage = 'hello', resolveReply, rejectReply, resolveClosed;
@@ -276,7 +280,7 @@ export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUB
       if (stage === 'hello') {
         if (!Number.isSafeInteger(value.pid) || value.pid <= 1) { fail(new Error('Invalid native helper identity.')); return; }
         stage = 'reply';
-        socket.write(JSON.stringify({ op: 'media_subscribe' }) + '\n');
+        socket.write(JSON.stringify({ op: 'media_subscribe', status: true }) + '\n');
       } else {
         if (!value.subscribed) { fail(Object.assign(new Error(value.error ?? 'The screen video could not start.'), { reason: value.reason })); return; }
         stage = 'frames';
@@ -290,6 +294,13 @@ export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUB
       const frame = buffer.subarray(4, 4 + length);
       buffer = buffer.subarray(4 + length);
       const flags = frame[0], configLength = frame.readUInt16BE(17);
+      if (flags & 8) {
+        let status;
+        try { status = JSON.parse(frame.subarray(19).toString('utf8')); } catch {}
+        if (status?.media === 'down') onStatus?.({ media: 'down', error: typeof status.error === 'string' ? status.error : 'The iPhone\'s screen video stopped.' });
+        else if (status?.media === 'live') onStatus?.({ media: 'live' });
+        continue;
+      }
       if (19 + configLength > frame.length) { socket.destroy(new Error('Invalid screen frame.')); return; }
       onFrame({
         seq: Number(frame.readBigUInt64BE(1)), pts_us: Number(frame.readBigUInt64BE(9)),

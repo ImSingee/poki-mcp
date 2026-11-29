@@ -98,7 +98,7 @@ const $ = id => document.getElementById(id);
 const app = new App({ name: 'poki-screen', version: '1.0.0' }, {}, { autoResize: true });
 
 // Settings a test or a host may adjust before the stream starts.
-const settings = Object.assign({ rtc: true, rtcTimeoutMs: 3000, inFlight: 2, waitMs: 1000, credit: 16, codecs: undefined }, globalThis.pokiScreenSettings ?? {});
+const settings = Object.assign({ rtc: true, rtcTimeoutMs: 3000, inputReplyMs: 15000, inFlight: 2, waitMs: 1000, credit: 16, codecs: undefined }, globalThis.pokiScreenSettings ?? {});
 
 const state = {
   device: undefined, devices: [], stream: undefined, codec: undefined, codecString: undefined, width: 0, height: 0,
@@ -346,7 +346,7 @@ async function startStream({ reconnect = false } = {}) {
   // it holds that phone's camera and microphone, and any takeover.
   stop();
   if (!state.device) return;
-  showError(); notice(''); sourceDown = false;
+  showError(); notice(''); sourceDown = undefined;
   // A panel mounted hidden (at zero size, say, until the host gives it room) opens nothing yet:
   // a stream would take the iPhone's camera and microphone for a panel nobody sees.
   if (hidden()) {
@@ -562,7 +562,9 @@ function sendInput(args) {
       let reply;
       if (made.peer && made.peer === rtc) {
         const id = ++inputId;
-        reply = await new Promise(resolve => { inputReplies.set(id, resolve); made.peer.send({ type: 'input', id, ...args }); setTimeout(() => resolve({ isError: true, error: 'No reply' }), 15000); });
+        let timer;
+        reply = await new Promise(resolve => { inputReplies.set(id, resolve); made.peer.send({ type: 'input', id, ...args }); timer = setTimeout(() => resolve({ isError: true, error: noInputReply(settings.inputReplyMs) }), settings.inputReplyMs); });
+        clearTimeout(timer);
         inputReplies.delete(id);
         if (reply.isError && reply.reason !== 'busy') throw new Error(reply.error);
       } else {
@@ -580,6 +582,12 @@ function sendInput(args) {
   });
 }
 globalThis.pokiScreenInput = sendInput;
+// A gesture sent over WebRTC whose result never came back: the iPhone may be offline, so whether it
+// arrived is unknown.
+function noInputReply(ms) {
+  const seconds = Math.round(ms / 1000);
+  return `The iPhone did not answer within ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. It may be offline or reconnecting, so this gesture may not have reached it.`;
+}
 // For tests: the WebRTC receive path, without a peer.
 // The clock gestures are timed with; tests set their own, so a slow machine does not turn a swipe
 // into a drag.
@@ -779,10 +787,11 @@ if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver(entrie
 
 // The phone's stream dropped (Wi-Fi lost, the helper restarting): the picture shown is the last
 // one, not live, until frames come again.
-let sourceDown = false;
+// The reason shown is replaced when a newer one comes (a reopen that fails says why).
+let sourceDown;
 function sourceState(error) {
-  if (error && !sourceDown) { sourceDown = true; notice(`Reconnecting to the iPhone… The picture is not live. (${error})`); }
-  else if (!error && sourceDown) { sourceDown = false; notice(''); }
+  if (error && error !== sourceDown) { sourceDown = error; notice(`Reconnecting to the iPhone… The picture is not live. (${error})`); }
+  else if (!error && sourceDown) { sourceDown = undefined; notice(''); }
 }
 
 app.onhostcontextchanged = context => { applyContext(context); layout(); visibilityChanged(); };

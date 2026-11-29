@@ -13,6 +13,10 @@
 //!   chain with a frame missing in the middle.
 //! - `pump` receives the RTP and RTCP, and sends keyframe requests (PLI and FIR) and receiver
 //!   reports back to the phone.
+//! - A subscriber that asks for it (`media_subscribe` with `"status": true`) also gets a status
+//!   record when the media session goes down (closed, restarting, or failing to reopen) and when
+//!   frames flow again (`MediaStatus`). The session can drop and reopen while the subscription
+//!   stays open, so this is the only way a viewer learns that the picture is not live.
 
 use idevice::core_device::{
     HevcDepacketizer, ReportBlock, RtpPacket, SenderReport, build_keyframe_request,
@@ -54,6 +58,38 @@ pub const FLAG_KEY: u8 = 1;
 pub const FLAG_CONFIG: u8 = 2;
 /// The first frame of a new media session: a decoder must start over.
 pub const FLAG_RESET: u8 = 4;
+/// Not a frame: a status record (`MediaStatus::encode`). Sent only to subscribers that asked for
+/// status, so a reader that does not know this flag never sees one.
+pub const FLAG_STATUS: u8 = 8;
+
+/// Whether the phone's media session delivers the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MediaStatus {
+    /// Frames flow (or the session is open and the screen is still: a still screen sends nothing).
+    Live,
+    /// The session is closed, restarting or failing to reopen; the reason is for people.
+    Down(String),
+}
+
+impl MediaStatus {
+    /// The frame layout with FLAG_STATUS, a zero sequence number, time and config length, and a
+    /// JSON body: `{"media":"live"}` or `{"media":"down","error":"..."}`. The header matches a
+    /// frame's, so a length check written for frames accepts it.
+    pub fn encode(&self) -> Vec<u8> {
+        let body = match self {
+            Self::Live => serde_json::json!({"media": "live"}),
+            Self::Down(error) => serde_json::json!({"media": "down", "error": error}),
+        }
+        .to_string();
+        let length = 1 + 8 + 8 + 2 + body.len();
+        let mut out = Vec::with_capacity(4 + length);
+        out.extend_from_slice(&(length as u32).to_be_bytes());
+        out.push(FLAG_STATUS);
+        out.extend_from_slice(&[0; 18]);
+        out.extend_from_slice(body.as_bytes());
+        out
+    }
+}
 
 /// One HEVC access unit in Annex-B framing.
 #[derive(Debug)]
@@ -399,6 +435,7 @@ pub struct VideoHub {
     subscribers: watch::Sender<usize>,
     keyframe: Notify,
     closed: watch::Sender<bool>,
+    status: watch::Sender<MediaStatus>,
 }
 
 impl Default for VideoHub {
@@ -420,7 +457,25 @@ impl VideoHub {
             subscribers: watch::Sender::new(0),
             keyframe: Notify::new(),
             closed: watch::Sender::new(false),
+            status: watch::Sender::new(MediaStatus::Live),
         }
+    }
+
+    /// The media session went down: closed, restarting or failing to reopen. Subscribers that
+    /// asked for status are told; the next frame published means it is live again.
+    pub fn media_down(&self, reason: impl Into<String>) {
+        let down = MediaStatus::Down(reason.into());
+        self.status.send_if_modified(|status| {
+            let changed = *status != down;
+            if changed {
+                *status = down;
+            }
+            changed
+        });
+    }
+
+    pub fn status(&self) -> MediaStatus {
+        self.status.borrow().clone()
     }
 
     /// The helper's session ends: every subscriber's stream ends with it.
@@ -451,6 +506,14 @@ impl VideoHub {
 
     pub fn publish(&self, mut frame: Frame) {
         let mut state = self.state.lock().unwrap();
+        // Frames flow again. Told before the frame is sent: a subscriber's select prefers status.
+        self.status.send_if_modified(|status| {
+            let down = *status != MediaStatus::Live;
+            if down {
+                *status = MediaStatus::Live;
+            }
+            down
+        });
         frame.seq = state.next_seq;
         state.next_seq += 1;
         if frame.key {
@@ -519,6 +582,7 @@ impl VideoHub {
             hub: self.clone(),
             backlog,
             frames,
+            status: None,
         }
     }
 }
@@ -528,6 +592,8 @@ pub struct Subscription {
     hub: Arc<VideoHub>,
     backlog: Vec<Arc<Frame>>,
     frames: broadcast::Receiver<Arc<Frame>>,
+    /// Status records too (`with_status`).
+    status: Option<watch::Receiver<MediaStatus>>,
 }
 
 #[cfg(test)]
@@ -544,10 +610,24 @@ impl Drop for Subscription {
 }
 
 impl Subscription {
+    /// This subscriber also receives status records: the current status if the session is down,
+    /// then every change.
+    pub fn with_status(mut self) -> Self {
+        self.status = Some(self.hub.status.subscribe());
+        self
+    }
+
     /// Writes frames to `stream` until the reader closes it, stops reading, or the hub closes.
     /// A reader that falls behind loses frames up to the next key frame, never a frame inside a
     /// chain it is decoding.
     pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut self, stream: &mut S) {
+        let mut status = self.status.take();
+        if let Some(status) = status.as_mut() {
+            let now = status.borrow_and_update().clone();
+            if now != MediaStatus::Live && !write_bytes(stream, &now.encode()).await {
+                return;
+            }
+        }
         let backlog = std::mem::take(&mut self.backlog);
         let mut waiting = backlog.first().is_none_or(|frame| !frame.key);
         if waiting {
@@ -569,6 +649,21 @@ impl Subscription {
             tokio::select! {
                 biased;
                 _ = closed.changed() => return,
+                // Before frames: a frame published as the session comes back follows its status.
+                Some(changed) = async {
+                    match status.as_mut() {
+                        Some(status) => Some(status.changed().await),
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    let now = status.as_mut().unwrap().borrow_and_update().clone();
+                    if !write_bytes(stream, &now.encode()).await {
+                        return;
+                    }
+                }
                 read = stream.read(&mut byte) => {
                     // The reader sends nothing; EOF or an error is the end. Static screens send no
                     // frames, so a closed reader is noticed here, not by a failed write.
@@ -608,10 +703,13 @@ impl Subscription {
 }
 
 async fn write<S: AsyncWrite + Unpin>(stream: &mut S, frame: &Frame) -> bool {
-    let bytes = frame.encode();
+    write_bytes(stream, &frame.encode()).await
+}
+
+async fn write_bytes<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> bool {
     matches!(
         tokio::time::timeout(WRITE_TIMEOUT, async {
-            stream.write_all(&bytes).await?;
+            stream.write_all(bytes).await?;
             stream.flush().await
         })
         .await,
@@ -1019,6 +1117,75 @@ pub mod tests {
             .expect("closing the hub did not end the subscriber")
             .unwrap();
         assert!(read_frame(&mut reader).await.is_none());
+    }
+
+    async fn read_record<R: AsyncRead + Unpin>(reader: &mut R) -> Option<Vec<u8>> {
+        let mut length = [0u8; 4];
+        reader.read_exact(&mut length).await.ok()?;
+        let mut record = vec![0u8; u32::from_be_bytes(length) as usize];
+        reader.read_exact(&mut record).await.ok()?;
+        Some(record)
+    }
+
+    fn status_of(record: &[u8]) -> serde_json::Value {
+        assert_eq!(record[0], FLAG_STATUS, "not a status record");
+        assert!(record[1..19].iter().all(|&b| b == 0));
+        serde_json::from_slice(&record[19..]).unwrap()
+    }
+
+    // A subscriber that asked for status hears when the media session goes down and, before the
+    // first frame of the next session, that it is live again. A still screen sends nothing, so
+    // it says nothing. A subscriber that did not ask gets frames only.
+    #[tokio::test(start_paused = true)]
+    async fn status_subscribers_hear_the_session_go_down_and_come_back_but_not_a_still_screen() {
+        let hub = Arc::new(VideoHub::new());
+        let sample = frames_of_sample();
+        hub.publish(copy(&sample[0]));
+        let (mut reader, mut writer) = tokio::io::duplex(1 << 20);
+        let subscription = hub.subscribe().with_status();
+        tokio::spawn(async move { subscription.serve(&mut writer).await });
+        let (mut plain, mut plain_writer) = tokio::io::duplex(1 << 20);
+        let without = hub.subscribe();
+        tokio::spawn(async move { without.serve(&mut plain_writer).await });
+        assert_eq!(read_record(&mut reader).await.unwrap()[0] & FLAG_KEY, FLAG_KEY);
+        assert_eq!(read_record(&mut plain).await.unwrap()[0] & FLAG_KEY, FLAG_KEY);
+        // A minute of a still screen: no frame, no status.
+        assert!(
+            tokio::time::timeout(Duration::from_secs(60), read_record(&mut reader))
+                .await
+                .is_err(),
+            "a still screen sent a record"
+        );
+        hub.media_down("The iPhone's screen video stopped.");
+        // Said once, however often maintenance finds it down.
+        hub.media_down("The iPhone's screen video stopped.");
+        let down = status_of(&read_record(&mut reader).await.unwrap());
+        assert_eq!(down["media"], "down");
+        assert_eq!(down["error"], "The iPhone's screen video stopped.");
+        // A failed reopen says why.
+        hub.media_down("The iPhone's screen video stopped. Remote pairing is unreachable.");
+        assert!(status_of(&read_record(&mut reader).await.unwrap())["error"]
+            .as_str()
+            .unwrap()
+            .ends_with("unreachable."));
+        // The new session's first frame: live first, then the frame.
+        hub.publish(copy(&sample[4]));
+        assert_eq!(status_of(&read_record(&mut reader).await.unwrap()), serde_json::json!({"media": "live"}));
+        assert_eq!(read_record(&mut reader).await.unwrap()[0] & FLAG_KEY, FLAG_KEY);
+        // The subscriber without status got the two frames and nothing else.
+        let next = read_record(&mut plain).await.unwrap();
+        assert_eq!(next[0] & (FLAG_KEY | FLAG_STATUS), FLAG_KEY);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), read_record(&mut plain))
+                .await
+                .is_err()
+        );
+        // A subscriber that joins while the session is down hears it at once.
+        hub.media_down("The iPhone's screen video is restarting.");
+        let (mut late, mut late_writer) = tokio::io::duplex(1 << 20);
+        let joined = hub.subscribe().with_status();
+        tokio::spawn(async move { joined.serve(&mut late_writer).await });
+        assert_eq!(status_of(&read_record(&mut late).await.unwrap())["media"], "down");
     }
 
     #[test]

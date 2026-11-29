@@ -103,14 +103,15 @@ pub async fn paste_text(
         .ok_or("Device has no pasteboard service")?
         .port;
     super::trace("pasteboard PULL");
-    // SET + Cmd+V sends the text. Snapshot restoration is best effort.
-    // Match the source without resolving promises.
+    // SET + Cmd+V sends the text, between a snapshot of the user's clipboard and its restoration.
+    // The snapshot asks for every item's bytes (SNAPSHOT_POLICY): what an app copied usually
+    // arrives as a promise otherwise, which cannot be put back.
     // A delayed PULL must not block that input path, nor
     // leave a late PULL_REPLY queued on the connection used for SET.
     let previous_items = tokio::time::timeout(Duration::from_secs(8), async {
         let mut snapshot_client = RemoteXpcClient::new(adapter.connect(port).await?).await?;
         snapshot_client.do_handshake().await?;
-        complete_items(&pull(&mut snapshot_client).await?)
+        complete_items(&pull(&mut snapshot_client, SNAPSHOT_POLICY).await?)
     })
     .await
     .ok()
@@ -120,6 +121,12 @@ pub async fn paste_text(
     } else {
         "unavailable"
     };
+    // A clipboard that cannot be put back is never pasted over: text the keyboard can type goes
+    // as key presses instead, and other text is not typed at all.
+    let keys_only = previous_items.is_none();
+    if keys_only && !typeable_without_paste(text) {
+        return Ok(clipboard_not_saved());
+    }
     if clear_first {
         super::trace("paste clear");
         clear_text(keyboard).await?;
@@ -165,6 +172,9 @@ pub async fn paste_text(
             .into_iter()
             .filter(|after| baseline.iter().any(|before| before.id == after.id))
             .collect();
+    }
+    if keys_only {
+        return type_without_paste(adapter, rsd, keyboard, text, clear, submit, &baseline, &others).await;
     }
     let new_items = xpc!([{"types":["public.utf8-plain-text","public.plain-text","public.text"],"data":{
         "public.utf8-plain-text":{"data":text.as_bytes()},"public.plain-text":{"data":text.as_bytes()},"public.text":{"data":text.as_bytes()}
@@ -249,6 +259,66 @@ pub async fn paste_text(
         snapshot_status,
         restore_status,
     ))
+}
+
+/// The clipboard could not be saved: the text goes as key presses, with the same read-back before
+/// any Return as a paste. The clipboard is not touched.
+#[allow(clippy::too_many_arguments)]
+async fn type_without_paste(
+    adapter: &mut AdapterHandle,
+    rsd: &RsdHandshake,
+    keyboard: &mut Keyboard,
+    text: &str,
+    clear: bool,
+    submit: bool,
+    baseline: &[Field],
+    others: &[Field],
+) -> Result<serde_json::Value> {
+    super::trace("paste replaced by key presses: no clipboard snapshot");
+    let untouched = |result| clipboard_result(keyed(result), "unavailable", "not_modified");
+    if super::type_keys(keyboard, text, false).await.is_err() {
+        return Ok(untouched(unconfirmed("text_not_verified", true, false)));
+    }
+    let checked = verify(adapter, rsd, baseline, others, text, clear).await;
+    if !matches!(checked.status, Verification::Complete) {
+        return Ok(untouched(with_changes(
+            unconfirmed(checked.status.reason(), true, false),
+            &checked.changed,
+        )));
+    }
+    let characters = text.chars().count();
+    if !checked.changed.is_empty() {
+        return Ok(untouched(other_field_changed(
+            completed(characters, false, false, baseline),
+            &checked.changed,
+        )));
+    }
+    if submit {
+        chord(keyboard, 0x28, &[]).await?;
+    }
+    Ok(untouched(completed(characters, submit, false, baseline)))
+}
+
+/// Text the hardware keyboard types as it is: every character has a key, and none is Return or
+/// Tab, which would act (submit, move on) where a paste would insert.
+fn typeable_without_paste(text: &str) -> bool {
+    text.chars()
+        .all(|c| !matches!(c, '\n' | '\t') && super::char_usage(c).is_ok())
+}
+
+fn keyed(mut result: serde_json::Value) -> serde_json::Value {
+    result["typed_with"] = "keys".into();
+    result["clipboard_changed_by_this_request"] = false.into();
+    result
+}
+
+/// Nothing was typed: the text needs a paste, and the clipboard could not be saved to put back.
+fn clipboard_not_saved() -> serde_json::Value {
+    serde_json::json!({"isError":true,"outcome":"not_sent","stop_reason":"error","reason":"clipboard_not_saved",
+        "sent":false,"screen_change_verified":false,"text_verified":false,"submitted":false,"submit_sent":false,
+        "clipboard_restored":false,"clipboard_changed_by_this_request":false,
+        "clipboard_snapshot":"unavailable","clipboard_restore_status":"not_modified","restore_unavailable":false,
+        "instruction":"Nothing was typed, and the iPhone's clipboard was left as it was: this text has characters the keyboard cannot type, so it needs a paste, and the clipboard could not be read completely to put it back afterwards. Ask the person to type it, or to copy some plain text on the iPhone, then retry. Return was not sent."})
 }
 
 async fn observe(adapter: &mut AdapterHandle, rsd: &RsdHandshake) -> Result<serde_json::Value> {
@@ -628,7 +698,8 @@ fn clipboard_result(
 ) -> serde_json::Value {
     result["clipboard_snapshot"] = snapshot.into();
     result["clipboard_restore_status"] = restoration.into();
-    result["restore_unavailable"] = (snapshot == "unavailable").into();
+    // True only when the clipboard was changed and cannot be put back.
+    result["restore_unavailable"] = (restoration == "unavailable").into();
     result
 }
 
@@ -667,7 +738,8 @@ async fn restore<R: idevice::ReadWrite>(
     expected: &plist::Value,
     previous: plist::Value,
 ) -> Result<bool> {
-    let after = pull(client).await?;
+    // As the source set it: the text this request set comes back inline, as it was sent.
+    let after = pull(client, "matchSource").await?;
     if snapshot(&after)?.get("items") != Some(expected) {
         return Ok(false);
     }
@@ -675,9 +747,20 @@ async fn restore<R: idevice::ReadWrite>(
     check_reply(&client.recv().await?)?;
     Ok(true)
 }
-async fn pull<R: idevice::ReadWrite>(client: &mut RemoteXpcClient<R>) -> Result<plist::Value> {
+/// The PULL policy of the snapshot taken before a paste: every item resolved and inlined, as
+/// get_clipboard reads it. With `matchSource`, what an app copied comes back as promises (a size,
+/// no bytes), which `complete_items` cannot put back, so the snapshot was reported unavailable.
+const SNAPSHOT_POLICY: &str = "allResolved";
+
+fn pull_request(policy: &str) -> XPCObject {
+    let mut data_policy = xpc::Dictionary::new();
+    data_policy.insert(policy.into(), XPCObject::Dictionary(Default::default()));
+    xpc!({"command":"PULL","pasteboardName":"general","dataPolicy":XPCObject::Dictionary(data_policy)})
+}
+
+async fn pull<R: idevice::ReadWrite>(client: &mut RemoteXpcClient<R>, policy: &str) -> Result<plist::Value> {
     tokio::time::timeout(Duration::from_secs(8),async {
-        client.send_object(xpc!({"command":"PULL","pasteboardName":"general","dataPolicy":{"matchSource":XPCObject::Dictionary(Default::default())}}),true).await?;
+        client.send_object(pull_request(policy),true).await?;
         Ok::<_,Box<dyn std::error::Error+Send+Sync>>(client.recv().await?)
     }).await.map_err(|_| "Complete clipboard snapshot was not available within 8 seconds")?
 }
@@ -836,6 +919,65 @@ mod tests {
             assert!(result["instruction"].as_str().unwrap().contains("Return was not sent"));
             assert!(result.get("needs_human_action").is_none());
         }
+    }
+
+    // The snapshot before a paste reads the clipboard as get_clipboard does, with every item's
+    // bytes; the read-back after the paste still compares what the source set.
+    #[test]
+    fn the_snapshot_asks_for_every_items_bytes() {
+        let policy = |request: XPCObject| {
+            let request = request.to_plist();
+            let policy = request.as_dictionary().unwrap()["dataPolicy"].as_dictionary().unwrap().clone();
+            policy.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(policy(pull_request(SNAPSHOT_POLICY)), ["allResolved"]);
+        assert_eq!(policy(pull_request("matchSource")), ["matchSource"]);
+    }
+
+    // What the phone answers: items an app copied, resolved, can be put back; the same items
+    // promised (a size, no bytes), as a matchSource PULL returns them, cannot.
+    #[test]
+    fn resolved_items_can_be_put_back_and_promised_ones_cannot() {
+        let reply = |data: plist::Value| {
+            let mut item = plist::Dictionary::new();
+            item.insert("types".into(), vec![plist::Value::from("public.utf8-plain-text")].into());
+            let mut entries = plist::Dictionary::new();
+            entries.insert("public.utf8-plain-text".into(), data);
+            item.insert("data".into(), entries.into());
+            let mut snapshot = plist::Dictionary::new();
+            snapshot.insert("items".into(), vec![plist::Value::Dictionary(item)].into());
+            let mut root = plist::Dictionary::new();
+            root.insert("command".into(), "PULL_REPLY".into());
+            root.insert("pasteboard".into(), snapshot.into());
+            plist::Value::Dictionary(root)
+        };
+        let mut inline = plist::Dictionary::new();
+        inline.insert("data".into(), plist::Value::Data("蓝牙之前".as_bytes().to_vec()));
+        let mut promised = plist::Dictionary::new();
+        promised.insert("size".into(), 12.into());
+        assert!(complete_items(&reply(inline.into())).is_ok());
+        assert!(complete_items(&reply(promised.into())).is_err());
+    }
+
+    // Without a snapshot the clipboard is never pasted over: text with a key for every character
+    // (and no Return or Tab) is typed as keys, other text is not typed at all.
+    #[test]
+    fn without_a_snapshot_only_text_the_keyboard_types_is_entered() {
+        assert!(typeable_without_paste("Bluetooth 5.3!"));
+        assert!(!typeable_without_paste("蓝牙"));
+        assert!(!typeable_without_paste("café"));
+        assert!(!typeable_without_paste("two\nlines"));
+        let refused = clipboard_not_saved();
+        assert_eq!(refused["outcome"], "not_sent");
+        assert_eq!(refused["sent"], false);
+        assert_eq!(refused["clipboard_changed_by_this_request"], false);
+        assert_eq!(refused["clipboard_restore_status"], "not_modified");
+        assert_eq!(refused["restore_unavailable"], false);
+        assert!(refused["instruction"].as_str().unwrap().contains("clipboard was left as it was"));
+        let keys = clipboard_result(keyed(completed(9, false, false, &[])), "unavailable", "not_modified");
+        assert_eq!(keys["typed_with"], "keys");
+        assert_eq!(keys["clipboard_changed_by_this_request"], false);
+        assert_eq!(keys["restore_unavailable"], false);
     }
 
     #[test]

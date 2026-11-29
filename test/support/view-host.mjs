@@ -6,6 +6,9 @@
 //
 //   node test/support/view-host.mjs [--port 4790] [--stub [--two-phones]] [--view pairing|screen]
 //   GET /calls lists every tools/call with its time, its source (agent, view, direct) and the job state.
+//   With --stub --view screen, "iPhone stream drops" takes the stand-in phone's media session down
+//   behind its open subscription (and brings it back), and "iPhone stops answering input" holds
+//   every input's answer back for 20 seconds.
 // "Hide view" hides the mounted view with display:none, as LobeHub does with a side-panel tab not shown.
 //
 // --stub runs Poki from a temporary copy of this checkout with a stand-in poki-native
@@ -16,7 +19,7 @@
 // --two-phones (with --stub) pairs a second iPhone, Desk iPhone, for choosing another phone in a view.
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, cp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
+import { mkdtemp, cp, mkdir, writeFile, readFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -96,6 +99,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
   <button id="unmount" disabled>Unmount view</button>
   <button id="hide" disabled>Hide view</button>
   ${options.stub ? '<button id="accept">iPhone accepts the PIN</button>' : ''}
+  ${options.stub && options.view === 'screen' ? '<button id="stream-down">iPhone stream drops</button><button id="input-hang">iPhone stops answering input</button>' : ''}
   <label>Width <select id="width"><option>360</option><option>520</option><option selected>760</option></select></label>
   <label>Theme <select id="theme"><option>light</option><option>dark</option></select></label>
 </header>
@@ -140,6 +144,9 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
     log(hidden ? 'view hidden (still mounted)' : 'view shown');
   };
   document.getElementById('accept')?.addEventListener('click', async () => { await post('/stub/accept'); log('iPhone accepted the PIN'); });
+  for (const [id, on, off] of [['stream-down', 'iPhone stream comes back', 'iPhone stream drops'], ['input-hang', 'iPhone answers input again', 'iPhone stops answering input']]) {
+    document.getElementById(id)?.addEventListener('click', async () => { const { value } = await post('/stub/' + id); document.getElementById(id).textContent = value ? on : off; log(id + ': ' + value); });
+  }
   for (const id of ['width', 'theme']) document.getElementById(id).onchange = mount;
   window.mountView = mount;
 </script></body></html>`;
@@ -166,6 +173,15 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.url === '/resource') return json(response, await client.readResource({ uri: input.uri }));
     if (request.url === '/stub/accept' && stubDir) { await writeFile(join(stubDir, 'accept'), ''); return json(response, { accepted: true }); }
+    // The stand-in phone reads pairing.json on each tick and request, so a toggle takes effect at once.
+    if (['/stub/stream-down', '/stub/input-hang'].includes(request.url) && stubDir) {
+      const file = join(stubDir, 'pairing.json'), config = JSON.parse(await readFile(file, 'utf8'));
+      let value;
+      if (request.url === '/stub/stream-down') value = config.remote.streamDown = !config.remote.streamDown;
+      else { config.remote.inputDelayMs = config.remote.inputDelayMs ? 0 : 20000; value = Boolean(config.remote.inputDelayMs); }
+      await writeFile(file, JSON.stringify(config));
+      return json(response, { value });
+    }
     response.writeHead(404); response.end();
   } catch (error) { json(response, { isError: true, content: [{ type: 'text', text: error.message }] }, 500); }
 });

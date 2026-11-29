@@ -6,7 +6,10 @@
 // --remote-server: answers device_info, ddi_status, install_ddi and disconnect from `remote`; with
 //   `remote.video` (a JSON file of { key, config, data } frames, base64), also media_subscribe
 //   (those frames in a loop, 10 a second, in the helper's binary format), media_keyframe and
-//   the input ops the screen view sends (logged, answered as sent).
+//   the input ops the screen view sends (logged, answered as sent). While \`remote.streamDown\` is
+//   set, the phone's media session is down behind the open subscription: no frames, and a
+//   subscriber that asked for status gets a down record, then a live record and a key frame when
+//   it is cleared. \`remote.inputDelayMs\` holds every input's answer back that long.
 export const pairingNative = `#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -41,15 +44,26 @@ if (mode === '--remote-server') {
       if (request.op === 'install_ddi' && remote.hangInstall) { busy = true; return; }
       if (request.op === 'media_subscribe' && remote.video) {
         const frames = JSON.parse(readFileSync(remote.video, 'utf8'));
-        socket.write(JSON.stringify({ subscribed: true, codec: 'hevc', width: 180, height: 390 }) + '\\n');
-        let seq = 0;
+        socket.write(JSON.stringify({ subscribed: true, codec: 'hevc', width: 180, height: 390, status: request.status === true }) + '\\n');
+        let seq = 0, at = 0, down = false;
+        const status = value => {
+          if (request.status !== true) return;
+          const body = Buffer.from(JSON.stringify(value)), out = Buffer.alloc(23 + body.length);
+          out.writeUInt32BE(19 + body.length, 0); out[4] = 8; body.copy(out, 23);
+          socket.write(out);
+        };
         const timer = setInterval(() => {
-          const frame = frames[seq % frames.length], config = Buffer.from(frame.config ?? '', 'base64'), data = Buffer.from(frame.data, 'base64');
-          seq++;
-          const out = Buffer.alloc(23 + config.length + data.length);
-          out.writeUInt32BE(19 + config.length + data.length, 0); out[4] = (frame.key ? 1 : 0) | (frame.config ? 2 : 0) | (seq === 1 ? 4 : 0);
-          out.writeBigUInt64BE(BigInt(seq), 5); out.writeBigUInt64BE(BigInt(seq * 100000), 13); out.writeUInt16BE(config.length, 21);
-          config.copy(out, 23); data.copy(out, 23 + config.length);
+          const outage = Boolean(config().remote?.streamDown);
+          if (outage && !down) { down = true; status({ media: 'down', error: 'The iPhone\\'s screen video stopped. Remote pairing is unreachable (192.0.2.10:49152: No route to host (os error 65)).' }); }
+          if (outage) return;
+          // Back: live first, then the new session's key frame.
+          if (down) { down = false; at = 0; status({ media: 'live' }); }
+          const frame = frames[at % frames.length], parameters = Buffer.from(frame.config ?? '', 'base64'), data = Buffer.from(frame.data, 'base64');
+          at++; seq++;
+          const out = Buffer.alloc(23 + parameters.length + data.length);
+          out.writeUInt32BE(19 + parameters.length + data.length, 0); out[4] = (frame.key ? 1 : 0) | (frame.config ? 2 : 0) | (at === 1 ? 4 : 0);
+          out.writeBigUInt64BE(BigInt(seq), 5); out.writeBigUInt64BE(BigInt(seq * 100000), 13); out.writeUInt16BE(parameters.length, 21);
+          parameters.copy(out, 23); data.copy(out, 23 + parameters.length);
           socket.write(out);
         }, 100);
         socket.on('close', () => { clearInterval(timer); log({ remote: 'media_unsubscribed' }); });
@@ -64,7 +78,9 @@ if (mode === '--remote-server') {
         return;
       }
       if (['tap', 'long_press', 'drag', 'pinch', 'button', 'key', 'type_keys', 'type_text', 'media_keyframe'].includes(request.op)) {
-        socket.end(JSON.stringify(request.op === 'media_keyframe' ? { requested: true, subscribers: 1 } : { sent: true, screen_change_verified: false }) + '\\n');
+        const answer = () => socket.end(JSON.stringify(request.op === 'media_keyframe' ? { requested: true, subscribers: 1 } : { sent: true, screen_change_verified: false }) + '\\n');
+        socket.on('error', () => {});
+        if (request.op === 'media_keyframe' || !remote.inputDelayMs) answer(); else setTimeout(answer, Number(remote.inputDelayMs));
         return;
       }
       const reply = request.op === 'disconnect' ? { disconnected: true }

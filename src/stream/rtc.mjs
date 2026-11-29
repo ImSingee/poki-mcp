@@ -142,6 +142,9 @@ export async function answer(viewer, sdp, { onInput, onActivity, servers = iceSe
     clearTimeout(expiry);
     viewer.rtc = { close, pump, notify: sendControl, started: true, control: () => control };
     sendControl({ type: 'ready', ...viewer.describe() });
+    // A peer that starts while the phone's stream is down hears so at once, not at the next change.
+    const sourceError = viewer.hub.sourceError?.();
+    if (sourceError) sendControl({ type: 'source', error: sourceError });
     void pump();
   };
 

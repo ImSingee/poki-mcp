@@ -103,6 +103,9 @@ const STREAM_MAINTENANCE: Duration = Duration::from_millis(500);
 const PANEL_CHECK: Duration = Duration::from_secs(2);
 /// An unanswered keyframe request restarts the media session at most this often.
 const MEDIA_RESTART: Duration = Duration::from_secs(5);
+/// Why the screen is not live, for the subscribers' status records.
+const MEDIA_RESTARTING: &str = "The iPhone's screen video is restarting.";
+const MEDIA_STOPPED: &str = "The iPhone's screen video stopped.";
 
 impl Session {
     async fn connect(&mut self) -> Result<()> {
@@ -128,8 +131,9 @@ impl Session {
             Transport::Remote(config) => config,
         };
         if self.control.is_none() {
-            let socket = dial(&config.host, config.port).await
-                .map_err(|attempts| format!("Remote pairing is unreachable ({attempts}). Keep the iPhone unlocked and check its configured address or Bonjour name; for Tailscale, keep both devices connected."))?;
+            let socket = dial(&config.host, config.port).await.map_err(|failure| {
+                unreachable_message(&failure, cfg!(target_os = "macos"), std::process::id())
+            })?;
             socket.set_nodelay(true)?;
             let peer = socket.peer_addr()?;
             let pairing_bytes = tokio::fs::read(&config.pairing_file).await?;
@@ -337,6 +341,9 @@ impl Session {
         }
         if restart {
             self.stream.restarted_at = Some(now);
+            // Told before closing: reopening can take as long as building a tunnel. The first
+            // frame of the new session tells subscribers it is live again.
+            self.stream.hub.media_down(MEDIA_RESTARTING);
             let _ = self.close_media().await;
         }
         let healthy = self
@@ -344,7 +351,15 @@ impl Session {
             .as_ref()
             .and_then(|c| c.media.as_ref())
             .is_some_and(InputMedia::alive);
-        if healthy || self.stream.retry_at.is_some_and(|at| at > now) {
+        if healthy {
+            return;
+        }
+        // The session stopped delivering (its tunnel died, the phone left Wi-Fi) while the
+        // subscriptions stay open: they hear it from the status, not from a closed stream.
+        if !matches!(self.stream.hub.status(), crate::video::MediaStatus::Down(_)) {
+            self.stream.hub.media_down(MEDIA_STOPPED);
+        }
+        if self.stream.retry_at.is_some_and(|at| at > now) {
             return;
         }
         match Box::pin(self.ensure_media()).await {
@@ -352,7 +367,8 @@ impl Session {
                 self.stream.retry_at = None;
                 self.stream.backoff = Duration::ZERO;
             }
-            Err(_) => {
+            Err(error) => {
+                self.stream.hub.media_down(format!("{MEDIA_STOPPED} {error}"));
                 self.stream.backoff = (self.stream.backoff * 2)
                     .clamp(Duration::from_secs(1), Duration::from_secs(5));
                 self.stream.retry_at = Some(tokio::time::Instant::now() + self.stream.backoff);
@@ -578,21 +594,56 @@ impl Session {
 
 // Tries every resolved address in order, as a host-and-port connect does, but keeps
 // each address's OS error: the last error alone cannot tell routing from policy.
-async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, String> {
+/// Why no address of the iPhone could be dialed.
+struct DialFailure {
+    attempts: String,
+    /// Some attempt failed with EHOSTUNREACH ("No route to host").
+    host_unreachable: bool,
+}
+
+async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, DialFailure> {
+    let failed = |attempts| DialFailure {
+        attempts,
+        host_unreachable: false,
+    };
     let addresses = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|error| format!("{host} did not resolve: {error}"))?;
+        .map_err(|error| failed(format!("{host} did not resolve: {error}")))?;
     let mut attempts = Vec::new();
+    let mut host_unreachable = false;
     for address in addresses {
         match TcpStream::connect(address).await {
             Ok(socket) => return Ok(socket),
-            Err(error) => attempts.push(format!("{}: {error}", endpoint(address))),
+            Err(error) => {
+                host_unreachable |= error.raw_os_error() == Some(libc::EHOSTUNREACH);
+                attempts.push(format!("{}: {error}", endpoint(address)));
+            }
         }
     }
     if attempts.is_empty() {
-        return Err(format!("{host} resolved to no address"));
+        return Err(failed(format!("{host} resolved to no address")));
     }
-    Err(attempts.join("; "))
+    Err(DialFailure {
+        attempts: attempts.join("; "),
+        host_unreachable,
+    })
+}
+
+/// The error for a RemotePairing dial that reached no address of the iPhone. On macOS, "No route
+/// to host" can also mean this process lost Local Network access: macOS grants it to the app that
+/// started the Poki service, and a service left running after that app quit has been seen to get
+/// EHOSTUNREACH for an iPhone other programs reach. `helper` is this process's pid.
+fn unreachable_message(failure: &DialFailure, macos: bool, helper: u32) -> String {
+    let mut message = format!(
+        "Remote pairing is unreachable ({}). Keep the iPhone unlocked and check its configured address or Bonjour name; for Tailscale, keep both devices connected.",
+        failure.attempts
+    );
+    if macos && failure.host_unreachable {
+        message.push_str(&format!(
+            " If other programs on this Mac reach the iPhone, the Poki service may have lost macOS Local Network access after the app that started it quit: stop the Poki daemon and this RemotePairing helper (pid {helper}); both start again on the next call."
+        ));
+    }
+    message
 }
 
 // Names an IPv6 scope by its interface, so a link-local attempt shows which network it used.
@@ -796,18 +847,22 @@ pub async fn serve_local(udid: &str, socket_path: &str) -> Result<Value> {
 
 /// `media_subscribe`: opens the screen video and hands this connection to a task that streams
 /// frames on it (video.rs has the format), so the helper goes on serving other requests. The
-/// connection stays the subscriber's until either side closes it.
+/// connection stays the subscriber's until either side closes it. With `"status": true` the
+/// subscriber also gets status records when the media session goes down and comes back.
 async fn subscribe(
     session: &mut Session,
     mut stream: BufReader<tokio::net::UnixStream>,
+    status: bool,
 ) {
     use tokio::io::AsyncWriteExt;
     let subscription = session.watch();
+    let subscription = if status { subscription.with_status() } else { subscription };
     let opened = Box::pin(session.ensure_media()).await;
     let reply = match &opened {
         Ok(()) => {
             let size = session.stream.hub.size();
-            json!({"subscribed":true,"codec":"hevc","width":size.map(|s| s.0),"height":size.map(|s| s.1)})
+            // status: this helper sends status records to a subscriber that asked for them.
+            json!({"subscribed":true,"codec":"hevc","width":size.map(|s| s.0),"height":size.map(|s| s.1),"status":status})
         }
         Err(error) => {
             let mut reply = json!({"isError":true,"subscribed":false,"error":error.to_string()});
@@ -877,11 +932,11 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
                 .await?;
             break;
         }
-        if serde_json::from_str::<Value>(&line)
+        if let Some(subscription) = serde_json::from_str::<Value>(&line)
             .ok()
-            .is_some_and(|v| v["op"] == "media_subscribe")
+            .filter(|v| v["op"] == "media_subscribe")
         {
-            subscribe(&mut session, stream).await;
+            subscribe(&mut session, stream, subscription["status"] == true).await;
             continue;
         }
         let request = serde_json::from_str::<Request>(&line);
@@ -2534,6 +2589,104 @@ mod tests {
             "the overdue keyframe request never restarted the media session"
         );
         PHONE.with(|slot| slot.borrow_mut().take());
+    }
+
+    /// The next record a subscriber receives, within a minute.
+    async fn record(reader: &mut DuplexStream) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            let mut length = [0u8; 4];
+            reader.read_exact(&mut length).await.unwrap();
+            let mut record = vec![0u8; u32::from_be_bytes(length) as usize];
+            reader.read_exact(&mut record).await.unwrap();
+            record
+        })
+        .await
+        .expect("the subscriber received nothing")
+    }
+
+    // The phone left Wi-Fi while the screen was watched: the media session stopped delivering, and
+    // the helper reopens it on its own while the subscription stays open. A subscriber that asked
+    // for status hears that the picture is not live, why the reopen fails, and that it is live
+    // again with the new session's first frame.
+    #[tokio::test(start_paused = true)]
+    async fn a_watched_screen_whose_media_stops_tells_status_subscribers_until_frames_flow_again() {
+        use crate::video::{FLAG_KEY, FLAG_STATUS};
+        let (sender, _phones) = mpsc::unbounded_channel();
+        PHONE.with(|slot| *slot.borrow_mut() = Some(sender));
+        let hub: Arc<VideoHub> = Default::default();
+        let (media, _closed, video, _rtcp) = watched_media(&hub, tokio::time::Instant::now()).await;
+        let (mut connection, _phone) = tunnel();
+        connection.media = Some(media);
+        let mut session = Session {
+            transport: Transport::Local("fixture-phone".into()),
+            control: None,
+            connection: Some(connection),
+            stream: Streaming {
+                hub: hub.clone(),
+                ..Default::default()
+            },
+        };
+        let (mut reader, mut writer) = tokio::io::duplex(1 << 20);
+        let subscription = hub.subscribe().with_status();
+        tokio::spawn(async move { subscription.serve(&mut writer).await });
+        // A still screen with a live session: maintenance finds nothing to say.
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(10)))).await;
+        // The phone's video ends: the media session no longer delivers.
+        drop(video);
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(1)))).await;
+        let down = record(&mut reader).await;
+        assert_eq!(down[0], FLAG_STATUS, "the first record after a still screen was not the drop");
+        let down: Value = serde_json::from_slice(&down[19..]).unwrap();
+        assert_eq!(down["media"], "down");
+        // The fixture phone answers nothing, so the reopen fails and says so.
+        let failed: Value = serde_json::from_slice(&record(&mut reader).await[19..]).unwrap();
+        assert_eq!(failed["media"], "down");
+        assert_ne!(failed["error"], down["error"], "the failed reopen gave no reason");
+        // The phone is back: its new session's first frame.
+        let first = crate::video::Frame {
+            seq: 0,
+            pts_us: 0,
+            key: true,
+            reset: true,
+            config: None,
+            data: Arc::from(&b"picture"[..]),
+        };
+        hub.publish(first);
+        let live: Value = serde_json::from_slice(&record(&mut reader).await[19..]).unwrap();
+        assert_eq!(live, json!({"media":"live"}));
+        assert_eq!(record(&mut reader).await[0] & FLAG_KEY, FLAG_KEY);
+        PHONE.with(|slot| slot.borrow_mut().take());
+    }
+
+    // "No route to host" on macOS names the stale-service cause; elsewhere, and for other dial
+    // failures, the message is as before.
+    #[test]
+    fn a_route_failure_on_macos_names_the_poki_service_losing_local_network_access() {
+        let unreachable = DialFailure {
+            attempts: "[fe80::1%en0]:49152: No route to host (os error 65)".into(),
+            host_unreachable: true,
+        };
+        let refused = DialFailure {
+            attempts: "192.0.2.10:49152: Connection refused (os error 61)".into(),
+            host_unreachable: false,
+        };
+        let before = |attempts: &str| format!("Remote pairing is unreachable ({attempts}). Keep the iPhone unlocked and check its configured address or Bonjour name; for Tailscale, keep both devices connected.");
+        let mac = unreachable_message(&unreachable, true, 4242);
+        assert!(mac.starts_with(&before(&unreachable.attempts)), "{mac}");
+        assert!(mac.contains("lost macOS Local Network access after the app that started it quit"), "{mac}");
+        assert!(mac.contains("stop the Poki daemon and this RemotePairing helper (pid 4242); both start again on the next call."), "{mac}");
+        assert_eq!(unreachable_message(&unreachable, false, 4242), before(&unreachable.attempts));
+        assert_eq!(unreachable_message(&refused, true, 4242), before(&refused.attempts));
+    }
+
+    // dial records which failures were EHOSTUNREACH.
+    #[tokio::test]
+    async fn dial_tells_a_refused_port_from_no_route() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let failure = dial("127.0.0.1", port).await.err().expect("a closed port answered");
+        assert!(!failure.host_unreachable, "{}", failure.attempts);
     }
 
     #[test]

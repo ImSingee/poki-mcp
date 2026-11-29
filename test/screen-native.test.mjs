@@ -41,3 +41,49 @@ test('a cancelled screen_open ends a pending subscription at once', async t => {
   await assert.rejects(pending, /cancelled/);
   await until(() => sockets.size === 0);
 });
+
+// A helper that confirms the subscription, then sends a status record, a frame and another status
+// record, in its binary format (native/bridge/src/video.rs).
+async function streamingHelper(t, records) {
+  const target = { id: 'status-phone', remote: `/nonexistent/${randomUUID()}/config.json` };
+  const directory = `/tmp/poki-remote-${process.getuid()}`;
+  await mkdir(directory, { mode: 0o700, recursive: true });
+  const path = join(directory, createHash('sha256').update(target.remote).digest('hex').slice(0, 24) + '.sock');
+  const requests = [];
+  const server = createServer(socket => {
+    socket.write(JSON.stringify({ pid: process.pid }) + '\n');
+    socket.once('data', line => {
+      requests.push(JSON.parse(line.toString()));
+      socket.write(JSON.stringify({ subscribed: true, codec: 'hevc', width: 180, height: 390, status: true }) + '\n');
+      socket.write(Buffer.concat(records));
+    });
+    socket.on('error', () => {});
+  });
+  server.listen(path);
+  await once(server, 'listening');
+  t.after(async () => { server.close(); await unlink(path).catch(() => {}); });
+  return { target, requests };
+}
+const record = (flags, seq, body) => {
+  const out = Buffer.alloc(23 + body.length);
+  out.writeUInt32BE(19 + body.length, 0); out[4] = flags; out.writeBigUInt64BE(BigInt(seq), 5);
+  body.copy(out, 23);
+  return out;
+};
+const statusRecord = value => record(8, 0, Buffer.from(JSON.stringify(value)));
+
+test('the subscription asks for status records and hands them apart from the frames', async t => {
+  const { target, requests } = await streamingHelper(t, [
+    statusRecord({ media: 'down', error: 'The iPhone\'s screen video stopped.' }),
+    record(1 | 4, 1, Buffer.from([0, 0, 0, 1, 0x26, 1, 0xaf])),
+    statusRecord({ media: 'live' }),
+  ]);
+  const frames = [], statuses = [];
+  const subscription = await nativeSubscribe(target, frame => frames.push(frame), { onStatus: status => statuses.push(status) });
+  t.after(() => subscription.close());
+  await until(() => statuses.length === 2 && frames.length === 1);
+  assert.deepEqual(requests, [{ op: 'media_subscribe', status: true }]);
+  assert.deepEqual(statuses, [{ media: 'down', error: 'The iPhone\'s screen video stopped.' }, { media: 'live' }]);
+  assert.equal(frames[0].seq, 1);
+  assert.equal(frames[0].key, true);
+});

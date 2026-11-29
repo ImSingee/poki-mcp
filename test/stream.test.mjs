@@ -188,6 +188,51 @@ test('a dropped native subscription is reopened while viewers remain, with a gap
   assert.ok(after.frames[0].seq > 2);
 });
 
+test('the phone\'s media down behind an open subscription is told after the grace and cleared by the next frame; a still screen is not down', async t => {
+  const native = fakeNative();
+  const screens = new Screens({ ...native, ffmpeg: noFfmpeg, downGraceMs: 60 });
+  t.after(() => screens.closeAll());
+  const frames = sampleFrames();
+  const viewer = await screens.open(target, { codecs: ['hevc'] });
+  // A WebRTC viewer is pushed to: what it is told lands here.
+  const told = [];
+  viewer.rtc = { notify: message => told.push(message), pump() {}, close() {} };
+  const subscription = native.subscriptions[0];
+  subscription.send(frames[0]);
+  await viewer.read({ wait_ms: 0 });
+  // A still screen: no frames for a while, and no status. Nothing is down.
+  await delay(200);
+  assert.equal((await viewer.read({ wait_ms: 0 })).source_error, undefined, 'a still screen was reported down');
+  assert.deepEqual(told, []);
+  // A deliberate restart that is back within the grace shows nothing.
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video is restarting.' });
+  subscription.status({ media: 'live' });
+  await delay(150);
+  assert.deepEqual(told, [], 'a restart back within the grace was told');
+  // The phone left Wi-Fi: the helper's media session is down while the subscription stays open.
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped.' });
+  assert.equal((await viewer.read({ wait_ms: 0 })).source_error, undefined, 'told before the grace');
+  await until(() => told.length === 1, 2000);
+  assert.deepEqual(told[0], { type: 'source', error: 'The iPhone\'s screen video stopped.' });
+  assert.equal((await viewer.read({ wait_ms: 0 })).source_error, 'The iPhone\'s screen video stopped.');
+  // The same drop said again changes nothing; a reason for a failed reopen replaces it.
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped.' });
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped. Remote pairing is unreachable.' });
+  assert.equal(told.length, 2);
+  assert.match(told[1].error, /unreachable/);
+  // Its next frame: live again.
+  subscription.send({ ...frames[4], seq: 2 });
+  assert.deepEqual(told.at(-1), { type: 'source', error: null });
+  const after = await viewer.read({ wait_ms: 0 });
+  assert.equal(after.source_error, undefined);
+  assert.ok(after.frames.some(frame => frame.key));
+  // A live record clears it too, before any frame.
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped.' });
+  await until(() => told.at(-1).error, 2000);
+  subscription.status({ media: 'live' });
+  assert.deepEqual(told.at(-1), { type: 'source', error: null });
+});
+
 test('the H.264 track is transcoded only while it has a viewer, and its encoder is reaped', { skip: !(await ffmpegAvailable()) && 'ffmpeg with libx264 is not installed' }, async t => {
   const native = fakeNative();
   const children = [];
