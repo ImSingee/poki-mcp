@@ -25,7 +25,7 @@ Rust で書かれ [idevice](https://github.com/jkcoxson/idevice) を基盤とす
 
 - Linux ホスト（Arch Linux x86_64 で検証済み）。USB 接続の iPhone には usbmuxd の動作が必要です。`pair_device` で Wi-Fi 経由でペアリングした iPhone には usbmuxd は不要です
 - 開発者モードと UI オートメーションを有効にした iPhone（[実機 iPhone の設定](docs/physical-iphone.md) を参照。デバイス側の手順は上流と同じです）
-- Node.js 24+、Rust（rustup 経由）、Python 3、ffmpeg、git
+- Node.js 24+、Rust（rustup 経由）、ffmpeg、git
 - pymobiledevice3（`pip install pymobiledevice3`、または仮想環境へインストール。`PATH` にない場合は `POKI_PYMOBILEDEVICE3` で場所を指定できます）
 
 `./bin/setup` は不足している前提条件をチェックし、それぞれのインストール方法を教えてくれます。

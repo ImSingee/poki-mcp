@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
+import { usbInventory } from './support/usb-inventory.mjs';
 
 test('Remote clipboard reads use the paired tunnel only after approval', async t => {
   const sample = 'https://example.invalid/article';
@@ -27,7 +28,7 @@ if (request.op !== 'image_types') process.exit(1);
 console.log(JSON.stringify({ contains_image: request.types.includes('public.png') }));
 `, { mode: 0o755 });
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-import { createServer } from 'node:net';
+${usbInventory}import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
 if (process.argv[2] !== '--remote-server') process.exit(1);
@@ -76,7 +77,7 @@ test('Remote screen capture survives observation cancellation and daemon restart
     await mkdir(join(dir, 'state'));
     await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+${usbInventory}import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
 import { appendFileSync, copyFileSync, existsSync, writeFileSync } from 'node:fs';
 const gate = process.env.FIXTURE_STATE + '.connected';
@@ -132,7 +133,7 @@ test('the daemon warms remote helpers at startup so the first device call does n
     await mkdir(join(dir, 'state'));
     await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+${usbInventory}import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
 import { appendFileSync, writeFileSync } from 'node:fs';
 if (process.argv[2] !== '--remote-server') process.exit(1);

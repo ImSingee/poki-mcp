@@ -1,4 +1,9 @@
-#!/bin/sh
-set -eu
-project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec node "$project_dir/src/stdio.mjs" "$@"
+#!/usr/bin/env node
+// The bin named after the package, which npx -y <package> runs. A first argument that is a poki
+// command (mcp, doctor, update, help) runs that command, so npx -y <package> doctor works; anything
+// else, including no arguments, runs poki mcp with those arguments.
+import { main } from '../src/cli.mjs';
+
+const commands = new Set(['mcp', 'doctor', 'update', 'help', '--help', '-h']);
+const args = process.argv.slice(2);
+await main(commands.has(args[0]) ? args : ['mcp', ...args]);

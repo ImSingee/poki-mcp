@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cp, mkdir, readFile, writeFile, symlink, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, writeFile, symlink, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../src/config.mjs';
@@ -44,21 +44,24 @@ test('poki_mcp_status exposes releases, honors opt-out and stays quiet offline',
   });
 });
 
-// The standalone Poki Agent is gone: update is the one command bin/poki still runs, and every other
-// invocation says so instead of starting an agent.
-test('poki runs only update and points every other command to Poki MCP', async t => {
+// bin/poki runs mcp, doctor and update. No arguments or help print the usage; any other command
+// is a usage error (exit 2), and no standalone agent starts.
+test('poki prints its usage, refuses unknown commands and keeps the update usage', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'poki-cli-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await copyCLI(dir);
   await cp(join(root, 'src'), join(dir, 'src'), { recursive: true });
-  for (const args of [[], ['status'], ['login'], ['telegram'], ['open Settings']]) {
+  for (const args of [[], ['--help'], ['help']]) {
     const result = await cli(dir, args);
-    assert.equal(result.code, 1, `poki ${args.join(' ')}`);
-    assert.match(result.stderr, /standalone Poki Agent was removed[\s\S]*src\/stdio\.mjs[\s\S]*poki update/);
+    assert.equal(result.code, 0, `poki ${args.join(' ')}`);
+    assert.match(result.stdout, /^Usage: poki <command>[\s\S]*\bmcp\b[\s\S]*--state-dir[\s\S]*--approval-mode[\s\S]*--tools[\s\S]*\bdoctor\b[\s\S]*--json[\s\S]*\bupdate\b/);
+  }
+  for (const args of [['status'], ['login'], ['telegram'], ['open Settings']]) {
+    const result = await cli(dir, args);
+    assert.equal(result.code, 2, `poki ${args.join(' ')}`);
+    assert.match(result.stderr, /Unknown command[\s\S]*Usage: poki <command>/);
     assert.equal(result.stdout, '');
   }
-  const help = await cli(dir, ['--help']);
-  assert.equal(help.code, 0); assert.match(help.stdout, /only Poki MCP[\s\S]*poki update/);
   const usage = await cli(dir, ['update', '--help']);
   assert.equal(usage.code, 0, usage.stderr); assert.match(usage.stdout, /^Usage: poki update/);
   const extra = await cli(dir, ['update', 'now']);
@@ -130,10 +133,22 @@ for (const defaultBranch of ['main', 'master']) test(`poki update fast-forwards 
     assert.equal((await readFile(join(installed, 'build/version'), 'utf8')).trim(), '0.2.0');
     t.diagnostic(`$ poki update (collision removed by fixture owner)\n${retry.stdout}${retry.stderr}`);
   });
-  const packaged = join(dir, 'package');
-  await mkdir(packaged); await cp(join(installed, 'src'), join(packaged, 'src'), { recursive: true });
+  const project = join(dir, 'project'), packaged = join(project, 'node_modules/poki-mcp');
+  await mkdir(packaged, { recursive: true }); await git(project, 'init'); await cp(join(installed, 'src'), join(packaged, 'src'), { recursive: true });
   await cp(join(installed, 'package.json'), join(packaged, 'package.json')); await copyCLI(packaged);
+  // An installed npm package has no .git of its own, even inside another project's repository:
+  // it names the package manager commands and the pkg.pr.new preview URL, and changes nothing.
   const download = await cli(packaged, ['update']);
-  assert.equal(download.code, 0, download.stderr); assert.match(download.stdout, /tagged vX\.Y\.Z[\s\S]*https:\/\/github.com\/ImSingee\/poki-mcp\/releases\n/); assert.doesNotMatch(download.stdout, /agent/i); assert.doesNotMatch(download.stdout, /releases\/latest/);
-  t.diagnostic(`$ poki update (prebuilt package)\n${download.stdout}`);
+  assert.equal(download.code, 0, download.stderr);
+  // No release is on the npm registry, so no command may name the bare package: whoever registers
+  // that name would run their code. Every install names the pkg.pr.new build of master.
+  assert.match(download.stdout, /No release is published on the npm registry/);
+  assert.match(download.stdout, /npm install -g https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master/);
+  assert.match(download.stdout, /pnpm add -g https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master/);
+  assert.match(download.stdout, /npx -y https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master mcp/);
+  assert.doesNotMatch(download.stdout, /(add|install|update|npx -y)( -g)? poki-mcp\b/);
+  assert.match(download.stdout, /poki doctor/);
+  assert.doesNotMatch(download.stdout, /agent|git fetch|bin\/setup/i);
+  assert.deepEqual(await readdir(packaged), ['bin', 'package.json', 'src']);
+  t.diagnostic(`$ poki update (installed package)\n${download.stdout}`);
 });

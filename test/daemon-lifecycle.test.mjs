@@ -377,7 +377,7 @@ test('a call that cannot start the service because of a held lock names that loc
 test('a service a shim starts does not take the client\'s secrets', { timeout: 30000 }, async t => {
   const f = await fixture(t, { daemon: false, extraEnv: () => ({ POKI_IPHONE_PASSCODE: '123456', OPENAI_API_KEY: 'sk-test-fixture', POKI_MCP_TOKEN: 'x'.repeat(40), FIXTURE_LOG_ENV: '1' }) });
   await status(f.a);
-  const helper = (await f.events()).find(event => event.tool === 'python3' && event.env);
+  const helper = (await f.events()).find(event => event.tool === 'list-usb' && event.env);
   assert.ok(helper, 'a helper of the service ran');
   for (const secret of ['POKI_IPHONE_PASSCODE', 'OPENAI_API_KEY', 'POKI_MCP_TOKEN', 'POKI_PARENT_PID', 'POKI_MCP_SESSION']) assert.ok(!helper.env.includes(secret), `${secret} reached the service`);
   for (const needed of ['PATH', 'HOME', 'POKI_MCP_STATE_DIR', 'FIXTURE_STATE']) assert.ok(helper.env.includes(needed), `${needed} is passed`);

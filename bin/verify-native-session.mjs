@@ -5,9 +5,10 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { mkdtemp, rm, lstat } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { pokiNative } from '../src/config.mjs';
 
-const binary = process.argv[2] ?? resolve(import.meta.dirname, '../build/poki-native');
+const binary = process.argv[2] ?? pokiNative;
 const directory = await mkdtemp('/tmp/poki-lifecycle-');
 const path = join(directory, 'native.sock');
 const child = spawn(binary, ['--local-server', 'protocol-only-no-device', path], { stdio: ['pipe', 'pipe', 'pipe'] });

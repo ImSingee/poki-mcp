@@ -1,21 +1,4 @@
-#!/bin/sh
-set -eu
-project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-if [ "${1:-}" = update ]; then
-  shift
-  exec node "$project_dir/bin/update.mjs" "$@"
-fi
-# The standalone Poki Agent (its terminal tasks, login and messaging channels) was removed: this
-# checkout is Poki MCP only, and update is the one command left.
-message() {
-  cat <<MESSAGE
-The standalone Poki Agent was removed; this checkout provides only Poki MCP.
-Connect Poki MCP to your MCP client instead: node "$project_dir/src/stdio.mjs"
-(see AGENTS.md or docs/install.md in $project_dir).
-Usage: poki update   Update this installation.
-MESSAGE
-}
-case "${1:-}" in
-  -h|--help) message ;;
-  *) message >&2; exit 1 ;;
-esac
+#!/usr/bin/env node
+import { main } from '../src/cli.mjs';
+
+await main(process.argv.slice(2));

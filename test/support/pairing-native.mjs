@@ -1,6 +1,9 @@
+import { usbInventory } from './usb-inventory.mjs';
+
 // A stand-in for build/poki-native in both modes the pairing flow starts, for tests and for the
 // view harness (test/support/view-host.mjs). Its behavior comes from pairing.json next to
 // FIXTURE_STATE; every helper start and request is logged to FIXTURE_LOG.
+// --list-usb: answers like test/fixture.mjs's helper.
 // --pair-host: plays `pairHost`, waiting at each `await` step until that file exists next to
 //   FIXTURE_STATE; on SIGTERM prints a cancelled event and exits 1, as pair_host.rs does.
 // --remote-server: answers device_info, ddi_status, install_ddi and disconnect from `remote`; with
@@ -12,7 +15,7 @@
 //   it is cleared. \`remote.stillScreen\` sends nothing and no status, as a still screen on a live session.
 //   \`remote.inputDelayMs\` holds every input's answer back that long.
 export const pairingNative = `#!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+${usbInventory}import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { dirname, join } from 'node:path';

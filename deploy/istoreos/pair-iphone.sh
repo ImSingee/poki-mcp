@@ -6,11 +6,11 @@ set -eu
 TOOLS=/app/.deps/idevice/target/release/idevice-tools
 
 echo "== USB 设备 =="
-docker exec poki python3 /app/native/devices.py
+docker exec poki /app/build/poki-native --list-usb
 
 UDID=${1:-}
 if [ -z "$UDID" ]; then
-  UDID=$(docker exec poki python3 /app/native/devices.py 2>/dev/null | grep -o '"id": *"[^"]*"' | head -1 | cut -d'"' -f4)
+  UDID=$(docker exec poki /app/build/poki-native --list-usb 2>/dev/null | grep -o '"id": *"[^"]*"' | head -1 | cut -d'"' -f4)
 fi
 
 if [ -z "$UDID" ]; then

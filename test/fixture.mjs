@@ -32,7 +32,7 @@ import { readFileSync, writeFileSync, appendFileSync, copyFileSync, mkdirSync, r
 import { basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-const args=process.argv.slice(2), tool=basename(process.argv[1]), state=JSON.parse(readFileSync(process.env.FIXTURE_STATE));
+const args=process.argv.slice(2), tool=basename(process.argv[1])==='poki-native'&&args[0]==='--list-usb'?'list-usb':basename(process.argv[1]), state=JSON.parse(readFileSync(process.env.FIXTURE_STATE));
 const writeState=text=>{const temporary=process.env.FIXTURE_STATE+'.'+process.pid+'.tmp';writeFileSync(temporary,text);renameSync(temporary,process.env.FIXTURE_STATE);};
 const log=(event)=>appendFileSync(process.env.FIXTURE_LOG,JSON.stringify(event)+'\\n');
 log({tool,args,pid:process.pid,...(process.env.FIXTURE_LOG_ENV?{env:Object.keys(process.env)}:{})});
@@ -59,7 +59,8 @@ if(tool==='poki-native'&&args[0]==='--local-server') {
  server.listen(args[2],()=>console.log(JSON.stringify({ready:true})));
  await new Promise(()=>{});
 }
-else if(tool==='python3') {if(state.usbmuxdDown){console.log('[]');process.exit(3);}if(state.usbmuxdError){console.error('usbmuxd protocol broken');process.exit(1);}console.log(JSON.stringify(state.simulatorOnly?[]:state.twoPhones?[{id:'fixture-phone',connection:'USB'},{id:'fixture-phone-2',connection:'USB'}]:[{id:'fixture-phone',connection:'USB'}]));}
+else if(tool==='poki-native'&&args[0]==='--version') console.log('poki-native 0.0.0-fixture');
+else if(tool==='list-usb') {if(state.usbmuxdDown){console.log(JSON.stringify({usbmuxd:false,devices:[]}));process.exit(0);}if(state.usbmuxdError){console.error('usbmuxd protocol broken');process.exit(1);}console.log(JSON.stringify({usbmuxd:true,devices:state.simulatorOnly?[]:state.twoPhones?[{id:'fixture-phone',connection:'USB'},{id:'fixture-phone-2',connection:'USB'}]:[{id:'fixture-phone',connection:'USB'}]}));}
 else if(tool==='xcrun') {if(args.includes('listapps')){console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>local.fixture</key><dict><key>CFBundleName</key><string>Fixture</string></dict></dict></plist>');process.exit(0);}if(args.includes('launch')){console.log('local.fixture: 4242');process.exit(0);}if(args.includes('keyboard')){writeState(JSON.stringify({...state,keyboard:args.at(-1)}));process.exit(0);}if(args.includes('screenshot')){copyFileSync(process.env.FIXTURE_IMAGE,args.at(-1));process.exit(0);}if(args.includes('devicectl')&&args.includes('copy')){if(state.denyContainer){console.error('Container access denied by device');process.exit(1);}const destination=args[args.indexOf('--destination')+1];mkdirSync(destination+'/Documents',{recursive:true});writeFileSync(destination+'/Documents/check.txt','fixture container contents');console.log(JSON.stringify({info:{outcome:'success'},result:{}}));process.exit(0);}if(state.coreDeviceUnavailable&&args.includes('devicectl')){console.error('ERROR: The specified device was not found. (com.apple.dt.CoreDeviceError error 1000)');process.exit(1);} console.log(JSON.stringify({devices:state.simulatorOnly?{'com.apple.CoreSimulator.SimRuntime.iOS-27-0':[{udid:'fixture-sim',name:'Fixture Simulator',state:state.simulatorBooted?'Booted':'Shutdown',dataPath:process.env.HOME+'/simulator'},...(state.secondSimulator?[{udid:'fixture-sim-2',name:'Second Simulator',state:'Booted',dataPath:process.env.HOME+'/simulator-2'}]:[])]}:{}}));}
 else if(tool==='idevice') {
  if(args.includes('screenshot')) {
@@ -134,16 +135,19 @@ else if(tool==='osascript'||tool==='zenity') {log({dialog:true});setInterval(()=
 else throw Error('Unexpected fixture command '+tool);
 `;
 export const value = result => JSON.parse(result.content.find(c => c.type === 'text').text);
-export async function fixture(t, { approvalMode = 'ask', staleNative = false, toolsProfile = '', beforeStart, extraEnv, daemon: startFirst = true } = {}) {
+// prebuilt: lay the installation out as an npm package does, its native helpers in
+// prebuilt/<platform>-<arch>/ (with prebuilt/commit) instead of build/, and no native/ sources.
+export async function fixture(t, { approvalMode = 'ask', staleNative = false, toolsProfile = '', beforeStart, extraEnv, daemon: startFirst = true, prebuilt = false } = {}) {
  const dir=await mkdtemp(join(tmpdir(),'poki-coordination-'));
  await cp(join(root,'src'),join(dir,'src'),{recursive:true});
  await cp(join(root,'package.json'),join(dir,'package.json'));
  await symlink(join(root,'node_modules'),join(dir,'node_modules'));
- await mkdir(join(dir,'build'));await mkdir(join(dir,'bin'));await mkdir(join(dir,'native'));
+ const helpers=prebuilt?join(dir,'prebuilt',`${process.platform}-${process.arch}`):join(dir,'build');
+ await mkdir(helpers,{recursive:true});await mkdir(join(dir,'bin'));if(prebuilt)await writeFile(join(dir,'prebuilt/commit'),'fixture1\n');else await mkdir(join(dir,'native'));
  const image=join(dir,'image.png');await sharp({create:{width:100,height:200,channels:3,background:'white'}}).png().toFile(image);
  const state=join(dir,'fixture.json'),log=join(dir,'commands.jsonl');await writeFile(state,'{}');await writeFile(log,'');
- for(const tool of ['python3','xcrun','idevice','ffmpeg','ffprobe','osascript','zenity','pymobiledevice3'])await writeFile(join(dir,'bin',tool),fixtureProgram,{mode:0o755});
- for(const tool of ['poki-native','ocr','simulator'])await writeFile(join(dir,'build',tool),fixtureProgram,{mode:0o755});
+ for(const tool of ['xcrun','idevice','ffmpeg','ffprobe','osascript','zenity','pymobiledevice3'])await writeFile(join(dir,'bin',tool),fixtureProgram,{mode:0o755});
+ for(const tool of ['poki-native','ocr','simulator'])await writeFile(join(helpers,tool),fixtureProgram,{mode:0o755});
  if(staleNative){await mkdir(join(dir,'native/bridge/src'),{recursive:true});await writeFile(join(dir,'native/bridge/src/main.rs'),'fn main() {}');await utimes(join(dir,'build/poki-native'),1,1);}
  const env={...process.env,POKI_DAEMON_IDLE_EXIT_MS:'120000',POKI_NO_UPDATE_CHECK:'1',POKI_MCP_TOOLS:toolsProfile,POKI_MCP_APPROVAL_MODE:approvalMode??'',HOME:dir,PATH:join(dir,'bin')+':'+process.env.PATH,POKI_MCP_STATE_DIR:join(dir,'state'),POKI_DAEMON_ENV:'FIXTURE_STATE,FIXTURE_LOG,FIXTURE_IMAGE,FIXTURE_LOG_ENV',IDEVICE_TOOLS:join(dir,'bin/idevice'),FIXTURE_STATE:state,FIXTURE_LOG:log,FIXTURE_IMAGE:image,...extraEnv?.(dir)};
  let stderr='';

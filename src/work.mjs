@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { missingHint } from './config.mjs';
 
 export const work = new AsyncLocalStorage();
 export function checkWork() { const context = work.getStore(); context?.signal.throwIfAborted(); if (context?.deadline !== undefined && performance.now() >= context.deadline) throw new DOMException('Observation deadline exceeded', 'TimeoutError'); }
@@ -32,6 +33,15 @@ export async function deadline(milliseconds, fn) {
   finally { clearTimeout(timer); }
 }
 
+// A program that could not be started (absent or not executable) ran nothing, so the error names the
+// missing component and where to check this host instead of warning that input may have been sent.
+function failure(file, error, stdout, stderr) {
+  if (['ENOENT', 'EACCES'].includes(error.code) && String(error.syscall ?? '').startsWith('spawn')) {
+    return Object.assign(new Error(`${file} is not installed or not executable on this host (${error.code}); nothing was run. ${missingHint}`), { stdout, stderr, code: error.code });
+  }
+  return Object.assign(new Error(`Command did not complete: ${(stderr || stdout || error.message).trim().slice(-4000)}. An input may already have been delivered; inspect before retrying.`), { stdout, stderr, code: error.code });
+}
+
 // Keep the request alive until the owned child actually closes, including after
 // an abort. Releasing a device must not hand it over while that child still runs.
 export function execute(file, args, { timeout = 45000, input, env, cwd, maxBuffer = 32 * 1024 * 1024 } = {}) {
@@ -43,7 +53,7 @@ export function execute(file, args, { timeout = 45000, input, env, cwd, maxBuffe
     const timer = setTimeout(() => timeoutController.abort(new DOMException('External process deadline exceeded', 'TimeoutError')), timeout);
     const requestSignal = callerSignal ? AbortSignal.any([callerSignal, timeoutController.signal]) : timeoutController.signal;
     const child = execFile(file, args, { detached: true, env: env ?? process.env, cwd, maxBuffer, encoding: 'utf8', signal: requestSignal }, (error, stdout, stderr) => {
-      outcome = error ? { error: requestSignal?.aborted ? requestSignal.reason : Object.assign(new Error(`Command did not complete: ${(stderr || stdout || error.message).trim().slice(-4000)}. An input may already have been delivered; inspect before retrying.`), { stdout, stderr, code: error.code }) } : { stdout, stderr };
+      outcome = error ? { error: requestSignal?.aborted ? requestSignal.reason : failure(file, error, stdout, stderr) } : { stdout, stderr };
     });
     const killOwnedGroup = signal => { if (child.pid) { try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') child.kill(signal); } } };
     const abort = () => { killOwnedGroup('SIGTERM'); escalation = setTimeout(() => killOwnedGroup('SIGKILL'), 1000); };

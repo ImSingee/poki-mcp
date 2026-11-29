@@ -7,7 +7,7 @@
 //
 // One job runs per host at a time: the Bonjour name and pairing listener exist once.
 import { randomBytes } from 'node:crypto';
-import { stateDir as defaultStateDir, pokiNative } from '../config.mjs';
+import { stateDir as defaultStateDir, pokiNative, missingHint } from '../config.mjs';
 import { startPairHost, stagePairing, completeWirelessPairing, discardStaging, defaultHostName, sanitizeClientName, advertisingInstruction } from './wireless.mjs';
 import { ensureDeveloperImage } from './ddi.mjs';
 import { work } from '../work.mjs';
@@ -150,7 +150,7 @@ export class PairingJobs {
         if (job.state === 'cancelled') return;
         if (job.timed_out) return this.timeout(job);
         return this.fail(job, 'pairing', error.spawnError
-          ? { reason: 'helper_missing', error: error.message, action: 'Run ./bin/setup on this computer to build build/poki-native, then pair again.' }
+          ? { reason: 'helper_missing', error: error.message, action: `The native helper is missing on this computer. ${missingHint} Then pair again.` }
           : { reason: 'pairing_failed', error: error.message, action: 'Keep the iPhone unlocked on the same local network, open Settings › Privacy & Security › Developer Mode again, and retry pair_device. Wireless first pairing needs iOS 27 or newer.' });
       }
       if (isTerminal(job.state)) return;

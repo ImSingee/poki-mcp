@@ -42,11 +42,11 @@ if (options.stub) {
   await symlink(join(root, 'node_modules'), join(stubDir, 'node_modules'));
   for (const directory of ['build', 'bin', 'state/remote/lab-iphone', 'state/remote/desk-iphone', 'ddi']) await mkdir(join(stubDir, directory), { recursive: true });
   await writeFile(join(stubDir, 'build/poki-native'), pairingNative, { mode: 0o755 });
-  // No USB devices and no simulators: only the wireless ones.
-  await writeFile(join(stubDir, 'bin/python3'), '#!/bin/sh\necho "[]"\n', { mode: 0o755 });
+  // No simulators and no USB device: only the wireless ones.
   await writeFile(join(stubDir, 'bin/xcrun'), '#!/bin/sh\necho \'{"devices":{}}\'\n', { mode: 0o755 });
   await writeFile(join(stubDir, 'ddi/BuildManifest.plist'), 'stub');
-  await writeFile(join(stubDir, 'fixture.json'), '{}');
+  // No USB device: pairingNative answers --list-usb from this state.
+  await writeFile(join(stubDir, 'fixture.json'), JSON.stringify({ simulatorOnly: true }));
   await writeFile(join(stubDir, 'commands.jsonl'), '');
   await writeFile(join(stubDir, 'pairing.json'), JSON.stringify({
     pairHost: [{ event: 'advertising', port: 53124 }, { event: 'connected', peer: '192.0.2.27' }, { event: 'pin', pin: '482916' }, { await: 'accept' },

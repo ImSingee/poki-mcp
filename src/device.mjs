@@ -12,7 +12,7 @@ import { join, extname, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { root, stateDir, idevice, noUsbDevice, noUsbmuxd } from './config.mjs';
+import { stateDir, idevice, pokiNative, ocrBinary, noUsbDevice, noUsbmuxd } from './config.mjs';
 import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairingTools, screenTools } from './tools.mjs';
 import { runScreenTool } from './stream/tools.mjs';
 import { screens } from './stream/hub.mjs';
@@ -238,7 +238,7 @@ export class DeviceContext {
   async readOCR(frame) {
     if (this.ocrUnavailable) throw new Error(this.ocrUnavailable);
     const file = join(stateDir, 'frames', `${randomUUID()}-ocr.png`);
-    const binary = join(root, 'build/ocr');
+    const binary = ocrBinary;
     try {
       await writeFile(file, frame.data, { mode: 0o600 });
       const { stdout } = await this.run(binary, [file]);
@@ -771,16 +771,12 @@ export class Session {
     while (entry.waiters.length && entry.waiters[0].seq <= entry.placed + 1) entry.waiters.shift().resolve();
   }
   async inventory(all = false) {
-    // devices.py exits 3 with an empty list when no usbmuxd answers: zero USB devices then,
+    // poki-native --list-usb answers {"usbmuxd":false} when no usbmuxd answers: zero USB devices then,
     // not an error — a RemotePairing-only host has no usbmuxd at all. Any other failure surfaces.
-    this.usbmuxdDown = false;
-    const { stdout } = await this.run('python3', [join(root, 'native/devices.py')], 8000).catch(error => {
-      if (error.code !== 3) throw error;
-      this.usbmuxdDown = true;
-      return { stdout: '[]' };
-    });
+    const usb = JSON.parse((await this.run(pokiNative, ['--list-usb'], 8000)).stdout);
+    this.usbmuxdDown = usb.usbmuxd === false;
     const physical = new Map();
-    for (const device of JSON.parse(stdout)) {
+    for (const device of usb.devices) {
       if (!device.id || physical.has(device.id)) continue;
       physical.set(device.id, { ...device, kind: 'physical', name: this.physicalNames.get(device.id) ?? device.id });
     }

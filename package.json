@@ -1,7 +1,6 @@
 {
   "name": "poki-mcp",
   "version": "0.2.0",
-  "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -30,11 +29,24 @@
   },
   "homepage": "https://github.com/ImSingee/poki-mcp",
   "bin": {
+    "poki": "bin/poki",
     "poki-mcp": "bin/poki-mcp"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
     "pkg-pr-new": "0.0.94",
     "playwright": "1.65.1"
-  }
+  },
+  "files": [
+    "src/",
+    "bin/poki",
+    "bin/poki-mcp",
+    "bin/call.mjs",
+    "bin/prepare-device.mjs",
+    "bin/prepare-remote.mjs",
+    "prebuilt/",
+    "skills/",
+    "third_party/",
+    "THIRD_PARTY_NOTICES.md"
+  ]
 }

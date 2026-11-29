@@ -17,10 +17,9 @@ require_tools() {
   done
 }
 if [ "$os" = Darwin ]; then
-  require_tools 'Install the full Xcode from the App Store and open it once. It includes this tool.' git python3 xcrun xcodebuild
+  require_tools 'Install the full Xcode from the App Store and open it once. It includes this tool.' git xcrun xcodebuild
 else
   require_tools 'Install git with your package manager.' git
-  require_tools 'Install Python 3 with your package manager.' python3
   if ! command -v usbmuxd >/dev/null 2>&1; then
     echo 'Note: usbmuxd is not installed. It is needed only for iPhones connected over USB (Arch: sudo pacman -S usbmuxd; Debian/Ubuntu: sudo apt install usbmuxd). Pairing an iPhone over Wi-Fi with pair_device works without it.' >&2
   fi

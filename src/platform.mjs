@@ -10,7 +10,7 @@ import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { idevice, stateDir, root } from './config.mjs';
+import { idevice, stateDir, root, pokiNative, simulatorBinary } from './config.mjs';
 import { startRecording, stopRecording, closeRecordings } from './recording.mjs';
 import { openInput, selectKeyboard } from './simulator-input.mjs';
 
@@ -70,7 +70,7 @@ const physical = async (id, args, expect) => {
 };
 async function configuration(target, method, value) {
   if (target.remote) return nativeRequest(target, { op: 'configuration', method, ...(value === undefined ? {} : { value }) });
-  const { stdout } = await platformRun(join(root, 'build/poki-native'), ['--udid', target.id], { input: JSON.stringify({ op: 'configuration', method, ...(value === undefined ? {} : { value }) }) });
+  const { stdout } = await platformRun(pokiNative, ['--udid', target.id], { input: JSON.stringify({ op: 'configuration', method, ...(value === undefined ? {} : { value }) }) });
   return JSON.parse(stdout);
 }
 
@@ -143,7 +143,7 @@ async function waitForSimulatorAccessibility(target) {
   let lastError;
   do {
     try {
-      const { stdout } = await platformRun(join(root, 'build/simulator'), [], { timeout: 45000, input: JSON.stringify({ id: target.id, op: 'ax' }) });
+      const { stdout } = await platformRun(simulatorBinary, [], { timeout: 45000, input: JSON.stringify({ id: target.id, op: 'ax' }) });
       const tree = JSON.parse(stdout);
       if (tree.pid > 0 && tree.elements?.length) return;
       lastError = 'No foreground accessibility elements were returned.';
@@ -200,7 +200,7 @@ async function apps(target, includeSystem = false) {
       path: app.Path, executable: app.CFBundleExecutable,
     })).filter(app => includeSystem || !app.system);
   }
-  const { stdout } = await platformRun(join(root, 'build/poki-native'), ['--udid', target.id], { input: JSON.stringify({ op: 'list_apps' }), timeout: 95000 });
+  const { stdout } = await platformRun(pokiNative, ['--udid', target.id], { input: JSON.stringify({ op: 'list_apps' }), timeout: 95000 });
   return JSON.parse(stdout).apps.filter(app => includeSystem || !app.system);
 }
 
@@ -384,7 +384,7 @@ async function applicationMutation(target, request, verify) {
   }
   let receipt = {}, result;
   try {
-    const { stdout } = await platformRun(join(root, 'build/poki-native'), ['--udid', target.id], {
+    const { stdout } = await platformRun(pokiNative, ['--udid', target.id], {
       input: JSON.stringify(request), timeout: request.op === 'install_app' ? 185000 : 95000,
     });
     receipt = JSON.parse(stdout);
@@ -878,7 +878,7 @@ export async function platformTool(ctx, name, args = {}) {
     case 'set_location': return startLocation(ctx, target, args);
     case 'clear_location': await stopLocation(ctx, target); return { simulated: false };
     case 'get_clipboard': {
-      if (target.kind === 'simulator') return JSON.parse((await platformRun(join(root, 'build/simulator'), [], { input: JSON.stringify({ id: target.id, op: 'clipboard' }) })).stdout);
+      if (target.kind === 'simulator') return JSON.parse((await platformRun(simulatorBinary, [], { input: JSON.stringify({ id: target.id, op: 'clipboard' }) })).stdout);
       let text, types;
       if (target.remote) {
         const clipboard = await ctx.bridge({ op: 'pasteboard', action: 'get' });
@@ -893,7 +893,7 @@ export async function platformTool(ctx, name, args = {}) {
       }
       // build/simulator asks macOS's UTType registry; off macOS the known image types answer instead.
       const imageInfo = isLinux ? { contains_image: containsImage(types) }
-        : JSON.parse((await platformRun(join(root, 'build/simulator'), [], { input: JSON.stringify({ op: 'image_types', types }) })).stdout);
+        : JSON.parse((await platformRun(simulatorBinary, [], { input: JSON.stringify({ op: 'image_types', types }) })).stdout);
       return { text, ...imageInfo, types };
     }
     case 'set_clipboard': {

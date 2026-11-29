@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
+import { usbInventory } from './support/usb-inventory.mjs';
 
 test('consecutive local MCP observations retain the native helper process', async t => {
   const f = await fixture(t, { beforeStart: async dir => {
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+${usbInventory}import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
 import { writeFileSync, readFileSync, appendFileSync } from 'node:fs';
 const response = request => {
@@ -61,7 +62,7 @@ if (process.argv[2] === '--udid') {
 test('a local native helper that exits before ready reports its exit status and stderr', async t => {
   const f = await fixture(t, { beforeStart: async dir => {
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
-console.error('earlier setup line');
+${usbInventory}console.error('earlier setup line');
 console.error('fixture helper cannot bind its socket');
 process.exit(3);
 `, { mode: 0o755 });

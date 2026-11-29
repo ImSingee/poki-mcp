@@ -11,6 +11,7 @@ mod passcode;
 mod pasteboard;
 mod remote;
 mod stream;
+mod usb_inventory;
 mod video;
 
 use gesture::{Drag, Pinch, Strokes, pinch_contacts};
@@ -520,6 +521,13 @@ impl Request {
 async fn main() {
     let result = async {
         let args: Vec<String> = std::env::args().collect();
+        if args.len() == 2 && args[1] == "--version" {
+            println!("poki-native {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
+        }
+        if args.len() == 2 && args[1] == "--list-usb" {
+            return usb_inventory::list_usb(&usb_inventory::socket_path());
+        }
         if args.len() == 6 && args[1] == "--pair-host" {
             let port = args[5].parse::<u16>()?;
             return pair_host::pair_host(&args[2], &args[3], &args[4], port).await;
@@ -534,7 +542,7 @@ async fn main() {
             return remote::serve(&args[2]).await;
         }
         if args.len() != 3 || args[1] != "--udid" {
-            return Err("usage: poki-native --udid ID < request.json".into());
+            return Err("usage: poki-native --udid ID < request.json | --list-usb | --version".into());
         }
         let mut input = String::new();
         std::io::stdin()

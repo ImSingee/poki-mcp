@@ -22,13 +22,14 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parseArgs } from 'node:util';
+import { resolveBinary } from '../src/config.mjs';
 
 const here = resolve(fileURLToPath(import.meta.url), '../..');
 const run = promisify(execFile);
 const bundle = 'local.pokimcp.fixture';
 const ax = async (udid, root = here) => {
   const { stdout } = await new Promise((done, fail) => {
-    const child = execFile(join(root, 'build/simulator'), [], { maxBuffer: 64 << 20 }, (error, out, err) => error ? fail(error) : done({ stdout: out, stderr: err }));
+    const child = execFile(resolveBinary('simulator', { base: root }).path, [], { maxBuffer: 64 << 20 }, (error, out, err) => error ? fail(error) : done({ stdout: out, stderr: err }));
     child.stdin.end(JSON.stringify({ id: udid, op: 'ax' }));
   });
   return JSON.parse(stdout);
@@ -60,7 +61,7 @@ async function safariAddress(udid) {
 async function sentBubbles(udid, dir, word) {
   const shot = join(dir, 'final.png');
   await simctl('io', udid, 'screenshot', shot);
-  const { stdout } = await run(join(here, 'build/ocr'), [shot]);
+  const { stdout } = await run(resolveBinary('ocr', { base: here }).path, [shot]);
   const lines = JSON.parse(stdout).map(item => item.text);
   return { ocr_text: lines, sent: lines.filter(line => line.includes(word)).length };
 }
@@ -152,7 +153,6 @@ const overlapRounds = calls => {
 async function makeShims(dir) {
   await mkdir(dir, { recursive: true });
   const files = {
-    python3: `#!/bin/sh\necho '[]'\n`,
     idevice: `#!/bin/sh\necho 'physical devices are disabled in this rig' >&2\nexit 1\n`,
     osascript: `#!/bin/sh\necho cancelled\n`,
     xcrun: `#!/bin/sh
@@ -186,7 +186,7 @@ exec /usr/bin/xcrun "$@"
 }
 
 async function startDaemon(root, stateDir, shims, udid) {
-  const env = { ...process.env, POKI_MCP_STATE_DIR: stateDir, POKI_MCP_APPROVAL_MODE: 'allow', POKI_EVAL_UDID: udid, IDEVICE_TOOLS: join(shims, 'idevice'), PATH: `${shims}:${process.env.PATH}` };
+  const env = { ...process.env, POKI_MCP_STATE_DIR: stateDir, POKI_MCP_APPROVAL_MODE: 'allow', POKI_EVAL_UDID: udid, IDEVICE_TOOLS: join(shims, 'idevice'), POKI_USBMUXD_SOCKET: join(shims, 'no-usbmuxd'), PATH: `${shims}:${process.env.PATH}` };
   const child = spawn(process.execPath, [join(root, 'src/daemon.mjs'), '--port', '0'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
   const lines = createInterface({ input: child.stdout });
   const [line] = await once(lines, 'line');

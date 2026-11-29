@@ -42,14 +42,34 @@ device. The MCP server itself is plain Node.js.
 - An iPhone with Developer Mode and UI Automation enabled
   (see [Physical iPhone setup](docs/physical-iphone.md); the device
   steps are the same as upstream)
-- Node.js 24+, Rust (via rustup), Python 3, ffmpeg, git
+- Node.js 24+ and ffmpeg; Rust (via rustup) and git only to build from source
 - pymobiledevice3 (`pip install pymobiledevice3`, or a virtualenv —
   point `POKI_PYMOBILEDEVICE3` at the binary if it is not on `PATH`)
 
-`./bin/setup` checks for missing prerequisites and says how to install
-each one.
+`poki doctor` (package) and `./bin/setup` (source checkout) check for
+missing components and say how to install each one.
 
-## Quick start
+## Install the package
+
+The npm package carries prebuilt native helpers for linux-x64,
+linux-arm64 and darwin-arm64 and runs no install scripts:
+
+No release is on the npm registry yet: install the newest build of
+`master` from its pkg.pr.new URL, not by the bare name `poki-mcp`.
+
+```sh
+npm install -g https://pkg.pr.new/ImSingee/poki-mcp@master   # or: pnpm add -g
+poki doctor               # which host components are present or missing
+claude mcp add --scope user poki-mcp -- poki mcp
+# or, without installing: npx -y https://pkg.pr.new/ImSingee/poki-mcp@master mcp
+```
+
+A pull request's build is a
+[preview package](docs/install.md#preview-packages). See
+[Install the package](docs/install.md#install-the-package) for the flags
+of `poki mcp` and other clients (LobeHub included).
+
+## Quick start (source checkout)
 
 ```sh
 git clone https://github.com/ImSingee/poki-mcp.git
