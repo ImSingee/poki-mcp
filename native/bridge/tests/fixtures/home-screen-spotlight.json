@@ -1,0 +1,76 @@
+{
+  "source": "accessibility",
+  "foreground_app": {
+    "bundle_id": null,
+    "name": " ",
+    "pid": 37
+  },
+  "applications": [
+    {
+      "bundle_id": null,
+      "name": " ",
+      "pid": 37
+    }
+  ],
+  "orientation": null,
+  "elements": [
+    {
+      "role": "Application",
+      "label": " ",
+      "depth": 0,
+      "parent": null,
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "width": 440,
+        "height": 956
+      },
+      "enabled": true,
+      "focused": false
+    },
+    {
+      "role": "SearchField",
+      "label": "搜索",
+      "placeholder": "搜索",
+      "value": "",
+      "depth": 1,
+      "parent": 0,
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "width": 400,
+        "height": 44
+      },
+      "enabled": true,
+      "focused": true
+    },
+    {
+      "role": "StaticText",
+      "label": "Siri 建议",
+      "depth": 1,
+      "parent": 0,
+      "frame": {
+        "x": 20,
+        "y": 150,
+        "width": 200,
+        "height": 28
+      },
+      "enabled": true,
+      "focused": false
+    },
+    {
+      "role": "Button",
+      "label": "设置",
+      "depth": 1,
+      "parent": 0,
+      "frame": {
+        "x": 35,
+        "y": 200,
+        "width": 60,
+        "height": 76
+      },
+      "enabled": true,
+      "focused": false
+    }
+  ]
+}

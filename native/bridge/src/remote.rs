@@ -1117,7 +1117,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             refused["instruction"],
-            "Nothing was typed. Bring up the lock screen's passcode entry (wake the iPhone, then swipe up) and call enter_passcode again."
+            "Nothing was typed. Bring up the lock screen's passcode entry and call enter_passcode again."
         );
         // A tunnel that could not open: still nothing typed, and still no "unlocked".
         let unreachable =

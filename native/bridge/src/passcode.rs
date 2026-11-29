@@ -1,18 +1,21 @@
 //! The lock screen's passcode entry, recognized in an accessibility tree before the bridge types
 //! a saved passcode there, and the steps that type it. It presses no wake or Home button and taps no
 //! keypad coordinates: the agent brings up the passcode entry with the ordinary tools, and every
-//! character goes in over the HID keyboard. Nothing is typed
-//! unless SpringBoard alone is in front and its "Enter Passcode" entry is on screen, so the passcode
-//! cannot land in a visible field elsewhere. A passcode field that shows text is refused; a keypad's
-//! dots are not in the tree, so digits typed on it before the call cannot be seen (a documented
-//! bound: the agent calls enter_passcode right after bringing the entry up). Some phones (seen over
-//! RemotePairing on iOS 27) give the accessibility root a pid but no bundle ID; AppService then
-//! names the process running as that pid, as get_foreground_app does in the daemon.
+//! character goes in over the HID keyboard. Nothing is typed unless SpringBoard alone is in front,
+//! a lock-screen passcode prompt is on screen, and either its complete numeric keypad or exactly one
+//! empty, focused passcode field is present, so the passcode cannot land in a visible field
+//! elsewhere. A passcode field that shows text is refused; a keypad's dots are not in the tree, so
+//! digits typed on it before the call cannot be seen (a documented bound: the agent calls
+//! enter_passcode right after bringing the entry up). Some phones (seen over RemotePairing on
+//! iOS 27) give the accessibility root a pid but no bundle ID; AppService then names the process
+//! running as that pid, as get_foreground_app does in the daemon.
 use crate::Result;
 use serde_json::Value as Json;
 
 const SPRINGBOARD: &str = "com.apple.springboard";
 const TITLES: [&str; 3] = ["Enter Passcode", "输入密码", "輸入密碼"];
+const PASSCODE_WORDS: [&str; 3] = ["passcode", "密码", "密碼"];
+const FIELD_LABELS: [&str; 3] = ["Passcode field", "密码栏", "密碼欄位"];
 const SUBMIT: [&str; 8] = ["OK", "Done", "Enter", "好", "完成", "确定", "確定", "好的"];
 
 /// What the lock screen offers for entering a passcode, read from one accessibility tree.
@@ -23,7 +26,8 @@ pub enum Entry {
         digits: [(f64, f64); 10],
         submit: Option<(f64, f64)>,
     },
-    /// The passcode field (a SecureTextField) with nothing in it.
+    /// The passcode field (a SecureTextField, or the plain TextField iOS uses on the cover) with
+    /// nothing in it.
     EmptyField,
 }
 
@@ -46,6 +50,25 @@ pub fn valid(pin: &str) -> bool {
 
 fn text<'a>(element: &'a Json, key: &str) -> &'a str {
     element.get(key).and_then(Json::as_str).unwrap_or("").trim()
+}
+
+/// A lock-screen prompt for the passcode: exactly one of the titles iOS has used, or a sentence
+/// that names the passcode in one of the localizations seen on the lock screen.
+fn passcode_prompt(label: &str) -> bool {
+    if TITLES.iter().any(|t| label.eq_ignore_ascii_case(t)) {
+        return true;
+    }
+    let folded = label.to_lowercase();
+    PASSCODE_WORDS
+        .iter()
+        .any(|word| folded.contains(&word.to_lowercase()))
+}
+
+/// The accessibility names iOS uses for the lock screen's passcode field.
+fn passcode_field_label(label: &str) -> bool {
+    FIELD_LABELS
+        .iter()
+        .any(|known| label.eq_ignore_ascii_case(known))
 }
 
 fn frame(element: &Json) -> Option<(f64, f64, f64, f64)> {
@@ -141,24 +164,27 @@ async fn springboard_in_front<P: Phone>(
 }
 
 /// Reads the lock screen's passcode entry from a tree, or says why it is not confirmed. Nothing is
-/// entered unless its "Enter Passcode" title is shown, and either a complete keypad with no
-/// passcode field holding text, or an empty passcode field, is on screen. Which app is in front is
-/// checked separately, by springboard_in_front, before this.
+/// entered unless a passcode prompt is shown, and either a complete keypad with no passcode field
+/// holding text, or exactly one empty passcode field with focus, is on screen. Which app is in
+/// front is checked separately, by springboard_in_front, before this.
 pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> {
     let elements = tree
         .get("elements")
         .and_then(Json::as_array)
         .ok_or("no accessibility elements")?;
-    let root = elements
+    let (root_index, root) = elements
         .iter()
-        .find(|e| text(e, "role") == "Application")
+        .enumerate()
+        .find(|(_, e)| text(e, "role") == "Application")
         .ok_or("no screen size")?;
     let (_, _, width, height) = frame(root).ok_or("no screen size")?;
     if width < 2.0 || height < 2.0 {
         return Err("no screen size");
     }
     // The lock screen's own parts share a container below SpringBoard's root; a notification's text
-    // that reads "Enter Passcode" sits in another one and does not count as the title.
+    // that names the passcode sits in another one and does not count as the prompt. On the cover
+    // iOS 27 shows before the keypad, the prompt and field are direct children of the root; those
+    // direct children count as one container.
     let ancestors = |mut i: usize| {
         let mut up = vec![];
         for _ in 0..elements.len() {
@@ -181,7 +207,15 @@ pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> 
         }
         up
     };
-    let mut titles = vec![];
+    let direct_child =
+        |i: usize| elements[i].get("parent").and_then(Json::as_u64) == Some(root_index as u64);
+    let share_container = |a: usize, b: usize| {
+        let mine = ancestors(a);
+        let theirs = ancestors(b);
+        mine.iter().any(|ancestor| theirs.contains(ancestor))
+            || (direct_child(a) && direct_child(b))
+    };
+    let mut prompts = vec![];
     let mut digits: [Option<(f64, f64, usize)>; 10] = [None; 10];
     let mut duplicate = false;
     let mut submit = None;
@@ -190,8 +224,8 @@ pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> 
         let role = text(e, "role");
         let label = text(e, "label");
         let enabled = e.get("enabled").and_then(Json::as_bool) != Some(false);
-        if role == "StaticText" && TITLES.iter().any(|t| label.eq_ignore_ascii_case(t)) {
-            titles.push(i);
+        if role == "StaticText" && passcode_prompt(label) {
+            prompts.push(i);
         }
         if (role == "Button" || role == "Key") && enabled {
             let mut chars = label.chars();
@@ -207,32 +241,34 @@ pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> 
                 submit = submit.or(on_screen(e, width, height).map(|(x, y)| (x, y, i)));
             }
         }
-        if role == "SecureTextField" && on_screen(e, width, height).is_some() {
+        if matches!(role, "SecureTextField" | "TextField") && on_screen(e, width, height).is_some()
+        {
             let value = text(e, "value");
             let empty = value.is_empty() || value == text(e, "placeholder");
             let focused = e.get("focused").and_then(Json::as_bool) == Some(true);
-            fields.push((i, empty, focused));
+            fields.push((i, empty, focused, passcode_field_label(label)));
         }
     }
-    if fields.iter().any(|&(_, empty, _)| !empty) {
-        return Err("the passcode field already holds text");
-    }
-    if titles.is_empty() {
+    if prompts.is_empty() {
         return Err("the lock screen's passcode entry is not shown");
     }
-    let with_title = |i: usize| {
-        let mine = ancestors(i);
-        titles
-            .iter()
-            .any(|&t| ancestors(t).iter().any(|a| mine.contains(a)))
-    };
+    let with_prompt = |i: usize| prompts.iter().any(|&prompt| share_container(i, prompt));
+    let passcode_fields: Vec<(usize, bool, bool)> = fields
+        .iter()
+        .filter_map(|&(i, empty, focused, known_label)| {
+            (known_label || with_prompt(i)).then_some((i, empty, focused))
+        })
+        .collect();
+    if passcode_fields.iter().any(|&(_, empty, _)| !empty) {
+        return Err("the passcode field already holds text");
+    }
     if !duplicate && digits.iter().all(Option::is_some) {
         let digits = digits.map(|d| d.unwrap());
-        if !digits.iter().all(|&(_, _, i)| with_title(i)) {
+        if !digits.iter().all(|&(_, _, i)| with_prompt(i)) {
             return Err("the keypad is not part of the lock screen's passcode entry");
         }
         let submit = submit
-            .filter(|&(_, _, i)| with_title(i))
+            .filter(|&(_, _, i)| with_prompt(i))
             .map(|(x, y, _)| (x, y));
         return Ok(Screen {
             width,
@@ -243,11 +279,8 @@ pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> 
             },
         });
     }
-    match fields.as_slice() {
-        [(i, _, focused)] => {
-            if !with_title(*i) {
-                return Err("the passcode field is not part of the lock screen's passcode entry");
-            }
+    match passcode_fields.as_slice() {
+        [(_, _, focused)] => {
             if !focused {
                 return Err("the passcode field does not have the keyboard");
             }
@@ -290,7 +323,7 @@ pub struct Typed {
 }
 
 /// The instruction for a refusal: nothing was typed, and the agent may bring the entry up again.
-pub const REFUSED_INSTRUCTION: &str = "Nothing was typed. Bring up the lock screen's passcode entry (wake the iPhone, then swipe up) and call enter_passcode again.";
+pub const REFUSED_INSTRUCTION: &str = "Nothing was typed. Bring up the lock screen's passcode entry and call enter_passcode again.";
 
 /// A refusal as the bridge reports it: nothing was typed, for the reason given.
 #[derive(Debug)]
@@ -469,6 +502,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cover_prompt_counts_direct_root_children_as_one_container() {
+        let mut cover: Json = serde_json::from_str(include_str!(
+            "../tests/fixtures/lock-screen-cover-ios27.json"
+        ))
+        .unwrap();
+        // Even without the well-known 密码栏 label, this field belongs with the prompt because both
+        // are direct children of SpringBoard's root on the cover.
+        cover["elements"][2]["label"] = json!("Text field");
+        assert_eq!(passcode_entry(&cover).unwrap().entry, Entry::EmptyField);
+        // The same containment rule recognizes the English cover sentence, not only the exact
+        // titles the keypad entry uses.
+        cover["elements"][1]["label"] = json!("Swipe up to use Face ID or enter passcode");
+        assert_eq!(passcode_entry(&cover).unwrap().entry, Entry::EmptyField);
+    }
+
+    #[test]
+    fn a_known_passcode_field_label_identifies_the_field_without_the_shared_container() {
+        let mut elsewhere = tree(SPRINGBOARD, vec![]);
+        let mut banner_parts = banner(field(""));
+        banner_parts[1]["label"] = json!("Messages");
+        banner_parts[2]["label"] = json!("Passcode field");
+        elsewhere["elements"]
+            .as_array_mut()
+            .unwrap()
+            .extend(banner_parts);
+        assert_eq!(passcode_entry(&elsewhere).unwrap().entry, Entry::EmptyField);
+    }
+
+    #[test]
     fn a_passcode_field_always_needs_return_and_the_keypad_only_for_other_lengths() {
         let pad = passcode_entry(&tree(SPRINGBOARD, keypad(true)))
             .unwrap()
@@ -562,6 +624,11 @@ mod tests {
             (
                 34,
                 json!({"pid":34,"running":true,"bundle_id":null,"name":null,
+                "executable":"/System/Library/CoreServices/SpringBoard.app/SpringBoard"}),
+            ),
+            (
+                37,
+                json!({"pid":37,"running":true,"bundle_id":null,"name":null,
                 "executable":"/System/Library/CoreServices/SpringBoard.app/SpringBoard"}),
             ),
             (
@@ -681,16 +748,14 @@ mod tests {
             field_phone.sent,
             ["read", "app_for_pid 34", "type 1234", "read", "return"]
         );
-        // The cover ("swipe up to use Face ID or enter passcode"): SpringBoard is confirmed in
+        // The cover prompt without its passcode field or keypad: SpringBoard is confirmed in
         // front, and the refusal names the missing entry, not the app.
         let mut cover = by_pid(tree(SPRINGBOARD, vec![]), 34);
         cover["elements"][2]["label"] = json!("向上轻扫使用面容ID或输入密码");
         let mut covered = phone_by_pid(vec![cover]);
         assert!(matches!(
             enter(&mut covered, "813790").await,
-            Err(Failure::Refused(
-                "the lock screen's passcode entry is not shown"
-            ))
+            Err(Failure::Refused("no empty passcode entry is on screen"))
         ));
         assert_eq!(covered.sent, ["read", "app_for_pid 34"]);
         // AppService naming SpringBoard by its bundle ID passes too.
@@ -700,6 +765,54 @@ mod tests {
             json!({"pid":7,"running":true,"bundle_id":SPRINGBOARD,"executable":"x"}),
         )];
         assert!(enter(&mut named, "813790").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_real_cover_screen_tree_is_accepted_through_its_passcode_field() {
+        let cover: Json = serde_json::from_str(include_str!(
+            "../tests/fixtures/lock-screen-cover-ios27.json"
+        ))
+        .unwrap();
+        // The real tree's prompt and field are direct children of SpringBoard's root, the field is
+        // a plain TextField named 密码栏, and the alphanumeric keyboard is visible.
+        assert_eq!(passcode_entry(&cover).unwrap().entry, Entry::EmptyField);
+        let mut after = cover.clone();
+        after["elements"][2]["value"] = json!("••••");
+        let mut phone = phone_by_pid(vec![cover, after]);
+        let typed = enter(&mut phone, "Bear 2 honey!").await.unwrap();
+        assert_eq!(
+            typed,
+            Typed {
+                needs_return: true,
+                return_pressed: true
+            }
+        );
+        assert_eq!(
+            phone.sent,
+            [
+                "read",
+                "app_for_pid 37",
+                "type Bear 2 honey!",
+                "read",
+                "return"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn spotlight_on_the_home_screen_is_refused_after_springboard_is_confirmed() {
+        let spotlight: Json =
+            serde_json::from_str(include_str!("../tests/fixtures/home-screen-spotlight.json"))
+                .unwrap();
+        assert!(passcode_entry(&spotlight).is_err());
+        let mut phone = phone_by_pid(vec![spotlight]);
+        match enter(&mut phone, "1234").await {
+            Err(Failure::Refused("the lock screen's passcode entry is not shown")) => {}
+            other => {
+                panic!("Spotlight accepted the passcode or failed for another reason: {other:?}")
+            }
+        }
+        assert_eq!(phone.sent, ["read", "app_for_pid 37"], "nothing typed");
     }
 
     #[tokio::test]

@@ -1,0 +1,827 @@
+{
+  "source": "accessibility",
+  "foreground_app": {
+    "bundle_id": null,
+    "name": " ",
+    "pid": 37
+  },
+  "applications": [
+    {
+      "bundle_id": null,
+      "name": " ",
+      "pid": 37
+    }
+  ],
+  "orientation": null,
+  "elements": [
+    {
+      "accessibility_role": 1,
+      "depth": 0,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 956,
+        "width": 440,
+        "x": 0,
+        "y": 0
+      },
+      "is_accessibility_element": false,
+      "label": " ",
+      "parent": null,
+      "role": "Application",
+      "selected": false,
+      "trait_names": [],
+      "traits": 0
+    },
+    {
+      "accessibility_role": 14,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 26.333333333333343,
+        "width": 400,
+        "x": 20,
+        "y": 209.66666666666674
+      },
+      "is_accessibility_element": true,
+      "label": "向上轻扫使用面容ID或输入密码",
+      "parent": 0,
+      "role": "StaticText",
+      "selected": false,
+      "trait_names": [
+        "Static Text"
+      ],
+      "traits": 8589934656
+    },
+    {
+      "accessibility_role": 15,
+      "depth": 1,
+      "enabled": true,
+      "focused": true,
+      "frame": {
+        "height": 38,
+        "width": 314,
+        "x": 63,
+        "y": 260
+      },
+      "is_accessibility_element": true,
+      "label": "密码栏",
+      "parent": 0,
+      "placeholder": "",
+      "role": "TextField",
+      "selected": false,
+      "trait_names": [],
+      "traits": 146048024576,
+      "value": ""
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 38,
+        "width": 122,
+        "x": 159,
+        "y": 584
+      },
+      "is_accessibility_element": true,
+      "label": "紧急情况",
+      "parent": 0,
+      "role": "Button",
+      "selected": false,
+      "trait_names": [
+        "Button"
+      ],
+      "traits": 8589934593
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43,
+        "x": 4.666666666666657,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "q",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 47.66666666666666,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "w",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333333,
+        "x": 90.99999999999999,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "e",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 134.33333333333334,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "r",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 177.66666666666666,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "t",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 221,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "y",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 264.33333333333326,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "u",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 307.66666666666663,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "i",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 351,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "o",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 394.33333333333326,
+        "y": 660
+      },
+      "is_accessibility_element": true,
+      "label": "p",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 25.99999999999999,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "a",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 69.33333333333331,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "s",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333333,
+        "x": 112.66666666666664,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "d",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 156,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "f",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 199.33333333333334,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "g",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 242.66666666666669,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "h",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 286,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "j",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 329.33333333333326,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "k",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 372.66666666666663,
+        "y": 716
+      },
+      "is_accessibility_element": true,
+      "label": "l",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 56,
+        "x": 4.666666666666657,
+        "y": 772
+      },
+      "hint": "轻点四下启用大写锁定",
+      "is_accessibility_element": true,
+      "label": "shift",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Button",
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934641
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 69.33333333333331,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "z",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333333,
+        "x": 112.66666666666664,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "x",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 156,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "c",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.33333333333334,
+        "x": 199.33333333333334,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "v",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 242.66666666666669,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "b",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 286,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "n",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 43.333333333333314,
+        "x": 329.33333333333326,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "m",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 56.333333333333314,
+        "x": 381.33333333333326,
+        "y": 772
+      },
+      "is_accessibility_element": true,
+      "label": "删除",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 9663676464
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 108,
+        "x": 4.666666666666657,
+        "y": 828
+      },
+      "is_accessibility_element": true,
+      "label": "数字",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 216.66666666666669,
+        "x": 112.66666666666664,
+        "y": 828
+      },
+      "is_accessibility_element": true,
+      "label": "空格键",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934640
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 56,
+        "width": 108.33333333333331,
+        "x": 329.33333333333326,
+        "y": 828
+      },
+      "is_accessibility_element": true,
+      "label": "取消",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Button",
+        "Plays Sound",
+        "Keyboard Key"
+      ],
+      "traits": 8589934641
+    },
+    {
+      "accessibility_role": 4,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 303,
+        "width": 440,
+        "x": 0,
+        "y": 653
+      },
+      "is_accessibility_element": true,
+      "parent": 0,
+      "role": "Other",
+      "selected": false,
+      "trait_names": [],
+      "traits": 25769803776
+    },
+    {
+      "accessibility_role": 2,
+      "depth": 1,
+      "enabled": true,
+      "focused": false,
+      "frame": {
+        "height": 68.73516393505099,
+        "width": 80.1346396795296,
+        "x": 2.4525937651487624,
+        "y": 887.6989567998571
+      },
+      "hint": "轻点两下并按住，然后向上拖移来选择其他键盘",
+      "is_accessibility_element": true,
+      "label": "下一个键盘",
+      "parent": 0,
+      "role": "Key",
+      "selected": false,
+      "trait_names": [
+        "Button",
+        "Keyboard Key"
+      ],
+      "traits": 8589934625,
+      "value": "English & Español"
+    }
+  ]
+}
