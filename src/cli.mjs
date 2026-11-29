@@ -19,7 +19,8 @@ Commands:
   update    Update this installation.
   help      Show this help.
 
-poki-mcp [options] is the same as poki mcp [options].`;
+poki-mcp, the command npx -y <package URL> runs, takes these commands too; with any
+other first argument, or none, it runs poki mcp with those arguments.`;
 
 const mcpOptions = { 'state-dir': { type: 'string' }, 'approval-mode': { type: 'string' }, tools: { type: 'string' }, help: { type: 'boolean', short: 'h' } };
 const doctorOptions = { 'state-dir': { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } };
