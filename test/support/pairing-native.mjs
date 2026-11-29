@@ -56,6 +56,13 @@ if (mode === '--remote-server') {
         socket.on('error', () => {});
         return;
       }
+      if (request.op === 'enter_passcode') {
+        // refusePasscode: the lock screen's entry is not in front, so nothing is entered.
+        socket.end(JSON.stringify(remote.passcodeRefusal
+          ? { isError: true, outcome: 'not_sent', stop_reason: 'error', sent: false, screen_change_verified: false, error: 'Nothing was entered: the app in front is not the lock screen. Inspect the phone; do not automatically retry.' }
+          : { sent: true, screen_change_verified: false, unlock_verified: false, instruction: 'The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry.' }) + '\\n');
+        return;
+      }
       if (['tap', 'long_press', 'drag', 'pinch', 'button', 'key', 'type_keys', 'type_text', 'media_keyframe'].includes(request.op)) {
         socket.end(JSON.stringify(request.op === 'media_keyframe' ? { requested: true, subscribers: 1 } : { sent: true, screen_change_verified: false }) + '\\n');
         return;

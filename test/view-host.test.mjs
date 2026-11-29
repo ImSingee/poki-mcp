@@ -20,6 +20,18 @@ test('the view host leaves no service or helper running after it stops', { timeo
   const listed = await call('list_devices');
   assert.ok(listed.structuredContent.devices.some(d => d.id === 'lab-iphone'), JSON.stringify(listed));
   assert.ok(running(ready.root).length >= 2, 'a service and a helper run from the stub copy');
+  // A passcode the panel saves reaches the daemon, but the host's own call record never shows it.
+  const passcode = 'v1ew-h0st!';
+  const opened = (await call('screen_open', { device: 'lab-iphone', codecs: ['hevc'] })).structuredContent;
+  assert.equal(opened.passcode_saved, false);
+  assert.deepEqual((await call('screen_passcode_set', { stream: opened.stream, passcode })).structuredContent, { saved: true });
+  assert.equal((await call('list_devices')).structuredContent.devices.find(d => d.id === 'lab-iphone').passcode_saved, true);
+  const recorded = await fetch(new URL('/calls', ready.url)).then(r => r.text());
+  assert.ok(!recorded.includes(passcode), 'GET /calls never carries the passcode');
+  assert.equal(JSON.parse(recorded).find(c => c.name === 'screen_passcode_set').arguments.passcode, '<redacted>');
+  await call('screen_passcode_clear', { stream: opened.stream });
+  assert.equal((await call('list_devices')).structuredContent.devices.find(d => d.id === 'lab-iphone').passcode_saved, false);
+  await call('screen_close', { stream: opened.stream });
   const exited = once(host, 'exit');
   host.kill('SIGTERM');
   const stopped = JSON.parse((await once(lines, 'line'))[0]);

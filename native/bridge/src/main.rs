@@ -7,6 +7,7 @@ mod display;
 mod gesture;
 mod installation;
 mod pair_host;
+mod passcode;
 mod pasteboard;
 mod remote;
 mod stream;
@@ -363,6 +364,10 @@ enum Request {
         #[serde(default)]
         clear: bool,
     },
+    /// Types a saved passcode on the lock screen, only once its entry is confirmed in front.
+    EnterPasscode {
+        passcode: String,
+    },
 }
 fn tap_duration() -> u64 {
     50
@@ -472,6 +477,9 @@ impl Request {
             }
             Self::TypeText { text, .. } if text.len() > 1024 * 1024 => {
                 return Err("text exceeds 1 MiB".into());
+            }
+            Self::EnterPasscode { passcode } if !passcode::valid(passcode) => {
+                return Err("passcode must be 4 to 128 printable ASCII characters".into());
             }
             Self::DrawStrokes { strokes } => strokes.validate()?,
             _ => {}
@@ -1012,6 +1020,9 @@ async fn execute_connected(
                     keyboard.send_button(0x0c, code, ButtonState::Up).await?;
                 }
             }
+            // Boxed: this branch's futures (two tree reads, a keyboard session) would otherwise
+            // grow the whole dispatch future past what a small test thread's stack can poll.
+            Request::EnterPasscode { passcode } => return Box::pin(enter_passcode(adapter, rsd, &passcode)).await,
             Request::TypeKeys { text, clear } => {
                 let mut keyboard = Keyboard::connect(adapter, rsd).await?;
                 let outcome = type_keys(&mut keyboard, &text, clear).await;
@@ -1216,6 +1227,121 @@ async fn type_keys(keyboard: &mut Keyboard, text: &str, clear: bool) -> Result<(
         return Err(error.into());
     }
     Ok(())
+}
+
+/// Types a passcode on the lock screen, one key at a time with a settle per character: a missed
+/// digit is a wrong attempt, and there are at most a handful of them. No Return here: whether one
+/// follows depends on the passcode's shape and on the screen staying put, decided by the caller.
+async fn type_passcode(keyboard: &mut Keyboard, passcode: &str) -> Result<()> {
+    let gap = hid_wait("POKI_PASSCODE_KEY_MS", 120);
+    let shift = KeyboardUsage::new(0xe1)?;
+    let result: Result<()> = async {
+        for c in passcode.chars() {
+            let (usage, shifted) = char_usage(c)?;
+            let key = KeyboardUsage::new(usage as u16)?;
+            if shifted {
+                keyboard
+                    .hid
+                    .main_keyboard_key_down(&mut keyboard.service, shift)
+                    .await?;
+            }
+            keyboard
+                .hid
+                .main_keyboard_key_down(&mut keyboard.service, key)
+                .await?;
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            keyboard
+                .hid
+                .main_keyboard_key_up(&mut keyboard.service, key)
+                .await?;
+            if shifted {
+                keyboard
+                    .hid
+                    .main_keyboard_key_up(&mut keyboard.service, shift)
+                    .await?;
+            }
+            tokio::time::sleep(gap).await;
+        }
+        Ok(())
+    }
+    .await;
+    let release_error = keyboard
+        .hid
+        .set_main_keyboard_usages(&mut keyboard.service, [])
+        .await
+        .err();
+    result?;
+    if let Some(error) = release_error {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// The phone as passcode::enter uses it: tree reads, and the HID keyboard once typing starts.
+struct LockScreen<'a> {
+    adapter: &'a mut idevice::tcp::handle::AdapterHandle,
+    rsd: &'a mut RsdHandshake,
+    keyboard: Option<Keyboard>,
+}
+
+impl passcode::Phone for LockScreen<'_> {
+    async fn read_tree(&mut self) -> Option<Value> {
+        ax::read_tree_with_timeout(self.adapter, self.rsd, false, Duration::from_secs(8))
+            .await
+            .ok()
+    }
+    async fn type_passcode(&mut self, passcode: &str) -> Result<()> {
+        if self.keyboard.is_none() {
+            self.keyboard = Some(Keyboard::connect(self.adapter, self.rsd).await?);
+        }
+        type_passcode(self.keyboard.as_mut().unwrap(), passcode).await
+    }
+    async fn press_return(&mut self) -> Result<()> {
+        let keyboard = self.keyboard.as_mut().ok_or("the keyboard is not connected")?;
+        chord(keyboard, 0x28, &[]).await
+    }
+}
+
+/// Types the saved passcode into the lock screen's passcode entry the agent brought up, only once
+/// that entry is confirmed in front: anywhere else the characters would land in a visible field.
+async fn enter_passcode(
+    adapter: &mut idevice::tcp::handle::AdapterHandle,
+    rsd: &mut RsdHandshake,
+    passcode: &str,
+) -> Result<Value> {
+    let mut phone = LockScreen {
+        adapter,
+        rsd,
+        keyboard: None,
+    };
+    let outcome = passcode::enter(&mut phone, passcode).await;
+    let cleanup = match phone.keyboard.as_mut() {
+        Some(keyboard) => keyboard.close().await,
+        None => Ok(()),
+    };
+    let typed = match outcome {
+        Ok(typed) => typed,
+        Err(passcode::Failure::Refused(why)) => {
+            return Err(not_sent_error(format!(
+                "Nothing was entered: {why}. Inspect the phone; do not automatically retry."
+            )));
+        }
+        Err(passcode::Failure::Failed(error)) => return Err(error),
+    };
+    cleanup?;
+    let return_pressed = typed.return_pressed;
+    let instruction = if typed.needs_return && !return_pressed {
+        "The passcode was typed on the lock screen, but Return was not pressed because the lock screen was no longer confirmed in front. Check the screen before reporting success; do not automatically retry."
+    } else {
+        "The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry."
+    };
+    Ok(json!({
+        "sent": true,
+        "return_pressed": return_pressed,
+        "screen_change_verified": false,
+        "unlock_verified": false,
+        "instruction": instruction
+    }))
 }
 
 /// A wait between HID reports, from an environment variable (0..10000 ms) or the default.
