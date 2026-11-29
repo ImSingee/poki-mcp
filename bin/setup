@@ -21,8 +21,12 @@ if [ "$os" = Darwin ]; then
 else
   require_tools 'Install git with your package manager.' git
   require_tools 'Install Python 3 with your package manager.' python3
-  require_tools 'Install usbmuxd and start it (Arch: sudo pacman -S usbmuxd; Debian/Ubuntu: sudo apt install usbmuxd). It is how Linux hosts talk to the iPhone over USB. Then run ./bin/setup again.' usbmuxd
-  require_tools 'Install tesseract with its language data (Arch: sudo pacman -S tesseract tesseract-data-chi_sim tesseract-data-eng tesseract-data-jpn; Debian/Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-jpn). It is the OCR recognizer on Linux, standing in for the macOS Vision helper. Then run ./bin/setup again.' tesseract
+  if ! command -v usbmuxd >/dev/null 2>&1; then
+    echo 'Note: usbmuxd is not installed. It is needed only for iPhones connected over USB (Arch: sudo pacman -S usbmuxd; Debian/Ubuntu: sudo apt install usbmuxd). Pairing an iPhone over Wi-Fi with pair_device works without it.' >&2
+  fi
+  if ! command -v tesseract >/dev/null 2>&1; then
+    echo 'Note: tesseract is not installed. Without it OCR is unavailable: tap_text, wait_for and scroll_to cannot find text accessibility does not reach (canvases and images), and the screenshot prompt check is skipped (Arch: sudo pacman -S tesseract tesseract-data-chi_sim tesseract-data-eng tesseract-data-jpn; Debian/Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-jpn).' >&2
+  fi
   require_tools 'Install libplist (for plistutil) plus zip and unzip (Arch: sudo pacman -S libplist zip unzip; Debian/Ubuntu: sudo apt install libplist-utils zip unzip). They handle app packages and property lists on Linux, standing in for plutil and ditto. Then run ./bin/setup again.' plistutil zip unzip
 fi
 if [ "$os" = Darwin ]; then

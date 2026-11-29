@@ -11,7 +11,7 @@ import { join, extname, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { root, stateDir, idevice, noUsbDevice } from './config.mjs';
+import { root, stateDir, idevice, noUsbDevice, noUsbmuxd } from './config.mjs';
 import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairingTools, screenTools } from './tools.mjs';
 import { runScreenTool } from './stream/tools.mjs';
 import { screens } from './stream/hub.mjs';
@@ -151,7 +151,7 @@ export class DeviceContext {
   async native(args, expected, timeout = 45000) {
     const target = await this.target();
     if (target.kind !== 'physical') throw new Error('This native command requires a physical device.');
-    if (target.remote) throw new Error('This operation is unavailable over RemotePairing. Remove this device from remote-devices.json and reconnect over USB or local Wi-Fi.');
+    if (target.remote) throw new Error('This operation is unavailable over RemotePairing. Remove this device from remote-devices.json and reconnect it over USB.');
     const result = await this.run(idevice, ['--udid', target.id, ...args], timeout);
     if (expected && !expected.test(result.stdout + '\n' + result.stderr)) throw new Error(`Device service did not confirm the action: ${(result.stderr || result.stdout).slice(-3000)}`);
     return result;
@@ -524,7 +524,7 @@ export class DeviceContext {
           }
           if (target.kind === 'physical') { info.name=info.DeviceName; info.model=info.ProductType; info.osVersion=info.ProductVersion; this.session.physicalNames.set(target.id,info.name); }
           info.engine=target.kind==='simulator'?'CoreSimulator':'CoreDevice'; info.mirror_status='screen capture available';
-          if (args.include_settings && target.remote) throw new Error('Device settings inspection is unavailable over RemotePairing. Remove this device from remote-devices.json and reconnect over USB or local Wi-Fi.');
+          if (args.include_settings && target.remote) throw new Error('Device settings inspection is unavailable over RemotePairing. Remove this device from remote-devices.json and reconnect it over USB.');
           if (args.include_settings) info.settings = await readSettings(target);
           return text(info);
         }
@@ -746,10 +746,17 @@ export class Session {
     while (entry.waiters.length && entry.waiters[0].seq <= entry.placed + 1) entry.waiters.shift().resolve();
   }
   async inventory(all = false) {
-    const { stdout } = await this.run('python3', [join(root, 'native/devices.py')], 8000);
+    // devices.py exits 3 with an empty list when no usbmuxd answers: zero USB devices then,
+    // not an error — a RemotePairing-only host has no usbmuxd at all. Any other failure surfaces.
+    this.usbmuxdDown = false;
+    const { stdout } = await this.run('python3', [join(root, 'native/devices.py')], 8000).catch(error => {
+      if (error.code !== 3) throw error;
+      this.usbmuxdDown = true;
+      return { stdout: '[]' };
+    });
     const physical = new Map();
     for (const device of JSON.parse(stdout)) {
-      if (!device.id || (physical.has(device.id) && device.connection !== 'USB')) continue;
+      if (!device.id || physical.has(device.id)) continue;
       physical.set(device.id, { ...device, kind: 'physical', name: this.physicalNames.get(device.id) ?? device.id });
     }
     for (const remote of await remoteDevices()) physical.set(remote.id, remote);
@@ -900,7 +907,7 @@ export class Session {
     // A sole device is the one to name. Several devices, or none, leave the choice to the caller.
     const sole = devices.length === 1 ? { default: devices[0].id, default_note: `The only device listed. Pass device: ${JSON.stringify(devices[0].id)} on every call.` } : {};
     const pairing = { host: pairingJobs.host(this), jobs: pairingJobs.list() };
-    return structured({ devices, ...sole, pairing, ...(devices.some(d => d.kind === 'physical') ? {} : { notice: noUsbDevice }), ...(args.include_all_simulators ? { simulator_models: await simulatorModels() } : {}) });
+    return structured({ devices, ...sole, pairing, ...(devices.some(d => d.kind === 'physical') ? {} : { notice: this.usbmuxdDown ? noUsbmuxd : noUsbDevice }), ...(args.include_all_simulators ? { simulator_models: await simulatorModels() } : {}) });
   }
   async dispatchPairing(name, args) {
     if (name === 'pair_device') {

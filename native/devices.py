@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
 """Read the public usbmuxd device inventory without opening pairing records."""
 import json
+import os
 import plistlib
 import socket
 import struct
 
-with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+# usbmuxd missing or not running is not an inventory failure: a host that reaches its phones
+# only over RemotePairing has no usbmuxd at all. It is reported as zero USB devices with exit 3.
+try:
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     connection.settimeout(5)
-    connection.connect('/var/run/usbmuxd')
+    connection.connect(os.environ.get('POKI_USBMUXD_SOCKET', '/var/run/usbmuxd'))
+except (FileNotFoundError, ConnectionRefusedError):
+    print('[]')
+    raise SystemExit(3)
+with connection:
     body = plistlib.dumps({
         'MessageType': 'ListDevices',
         'ClientVersionString': 'poki-mcp',
@@ -34,6 +42,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
     devices = []
     for device in response.get('DeviceList', []):
         properties = device.get('Properties', {})
+        # Wi-Fi sync entries are not used: a phone without a cable is reached through
+        # Poki's own RemotePairing, never through usbmuxd's network connection.
+        if properties.get('ConnectionType') != 'USB':
+            continue
         devices.append({
             'id': properties.get('SerialNumber'),
             'connection': properties.get('ConnectionType'),

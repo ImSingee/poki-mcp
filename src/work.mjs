@@ -43,7 +43,7 @@ export function execute(file, args, { timeout = 45000, input, env, cwd, maxBuffe
     const timer = setTimeout(() => timeoutController.abort(new DOMException('External process deadline exceeded', 'TimeoutError')), timeout);
     const requestSignal = callerSignal ? AbortSignal.any([callerSignal, timeoutController.signal]) : timeoutController.signal;
     const child = execFile(file, args, { detached: true, env: env ?? process.env, cwd, maxBuffer, encoding: 'utf8', signal: requestSignal }, (error, stdout, stderr) => {
-      outcome = error ? { error: requestSignal?.aborted ? requestSignal.reason : Object.assign(new Error(`Command did not complete: ${(stderr || stdout || error.message).trim().slice(-4000)}. An input may already have been delivered; inspect before retrying.`), { stdout, stderr }) } : { stdout, stderr };
+      outcome = error ? { error: requestSignal?.aborted ? requestSignal.reason : Object.assign(new Error(`Command did not complete: ${(stderr || stdout || error.message).trim().slice(-4000)}. An input may already have been delivered; inspect before retrying.`), { stdout, stderr, code: error.code }) } : { stdout, stderr };
     });
     const killOwnedGroup = signal => { if (child.pid) { try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') child.kill(signal); } } };
     const abort = () => { killOwnedGroup('SIGTERM'); escalation = setTimeout(() => killOwnedGroup('SIGKILL'), 1000); };

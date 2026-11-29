@@ -23,7 +23,7 @@
 
 ## 环境要求
 
-- 一台 Linux 主机（已在 Arch Linux x86_64 上验证），且 usbmuxd 正在运行
+- 一台 Linux 主机（已在 Arch Linux x86_64 上验证）。通过 USB 连接的 iPhone 需要 usbmuxd 正在运行；用 `pair_device` 通过 Wi-Fi 配对的 iPhone 不需要 usbmuxd
 - 一部已开启开发者模式和 UI 自动化的 iPhone（见[物理 iPhone 设置](docs/physical-iphone.md)，设备侧步骤与上游相同）
 - Node.js 24+、Rust（通过 rustup 安装）、Python 3、ffmpeg、git
 - pymobiledevice3（`pip install pymobiledevice3`，或装在虚拟环境里——如果它不在 `PATH` 中，用 `POKI_PYMOBILEDEVICE3` 指明其路径）
