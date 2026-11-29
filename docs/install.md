@@ -125,7 +125,7 @@ To use a physical iPhone, first pair it with your Mac over USB. After that, keep
 
 ## Preview packages
 
-Every pull request and every commit on `master` is published as a preview package on [pkg.pr.new](https://pkg.pr.new) by `.github/workflows/preview.yml`. A preview package carries prebuilt native helpers (`poki-native`, `ocr`, `idevice-tools`, `idevice_id`, and on macOS `simulator`), so it needs no Rust toolchain and no `./bin/setup` build. The runtime requirements of your host still apply: Node.js 24+, `ffmpeg` and `ffprobe`, and the host tools in [Requirements](#requirements) or [LINUX.md](../LINUX.md).
+Every pull request and every commit on `master` is published as a preview package on [pkg.pr.new](https://pkg.pr.new) by `.github/workflows/preview.yml`. Publication starts when the package can run from its prebuilt binaries, which is when `package.json` stops being marked `private`. Until then the workflow builds and checks the binaries but publishes nothing, and the commands below have no package to install. A preview package carries prebuilt native helpers (`poki-native`, `ocr`, `idevice-tools`, `idevice_id`, and on macOS `simulator`), so it needs no Rust toolchain and no `./bin/setup` build. The runtime requirements of your host still apply: Node.js 24+, `ffmpeg` and `ffprobe`, and the host tools in [Requirements](#requirements) or [LINUX.md](../LINUX.md).
 
 Replace `<ref>` with a pull request number, a short commit SHA, or `master`. Run it directly:
 
