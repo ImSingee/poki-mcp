@@ -140,8 +140,9 @@ class ScreenHub {
   }
 
   receive(native) {
-    // A frame is the phone's media flowing again, whether or not its status record said so.
-    if (this.down !== undefined || this.pendingDown !== undefined) this.mediaLive();
+    // A frame is not a sign of recovery: the helper writes a status record ahead of frames still
+    // queued for this subscriber, so frames from before the drop can follow its down record. Only
+    // the live record, sent just before the new session's first frame, clears it.
     // Local numbers keep increasing across subscriptions; a gap stays a gap.
     if (this.nativeBase === undefined) this.nativeBase = this.localSeq + 1 - native.seq + (this.localSeq ? 1 : 0);
     const seq = this.nativeBase + native.seq;

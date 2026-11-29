@@ -594,7 +594,9 @@ test('over WebRTC, the phone\'s media dropping behind an open stream shows the n
   // A failed reopen's reason replaces it.
   subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped. Remote pairing is unreachable.' });
   await until(async () => (await notice.textContent()).includes('unreachable'), 5000);
-  // The phone is back: its first frame clears the notice, on the same stream and peer.
+  // The phone is back: the helper says the new session is live and sends its frames; the notice
+  // clears, on the same stream and peer.
+  subscription.status({ media: 'live' });
   h.poki.pauseFrames(false);
   await until(async () => !(await notice.isVisible()), 5000);
   const screen = await h.screen();
