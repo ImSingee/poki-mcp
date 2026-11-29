@@ -1093,4 +1093,57 @@ mod live_tests {
         tree.roots = vec![(10, Some(42))];
         assert_eq!(tree.json()["elements"][0]["focused"], true);
     }
+
+    #[test]
+    fn the_back_button_trait_is_named() {
+        // iOS marks navigation back buttons with bit 27, whatever the label shows; seen on a real
+        // iPhone as 8724152321 (bits 0, 27 and 33). The value passes 2^32, so it rides as u64.
+        let archive = |root: Value| Archive {
+            value: Value::Dictionary(plist::Dictionary::from_iter([
+                ("$objects", Value::Array(vec!["$null".into(), root])),
+                (
+                    "$top",
+                    Value::Dictionary(plist::Dictionary::from_iter([(
+                        "root",
+                        Value::Uid(plist::Uid::new(1)),
+                    )])),
+                ),
+            ])),
+        };
+        let app = archive(Value::Dictionary(plist::Dictionary::from_iter([
+            ("associatedRequestType", Value::from(1)),
+            (
+                "resultData",
+                Value::Dictionary(plist::Dictionary::from_iter([
+                    ("objectID", Value::from(9)),
+                    ("pid", Value::from(42)),
+                ])),
+            ),
+        ])));
+        let attrs = archive(Value::Dictionary(plist::Dictionary::from_iter([
+            ("associatedRequestType", Value::from(5)),
+            (
+                "resultData",
+                Value::Dictionary(plist::Dictionary::from_iter([
+                    ("NS.keys", Value::Array(vec![61.into(), 77.into()])),
+                    (
+                        "NS.objects",
+                        Value::Array(vec![15.into(), Value::from(8724152321u64)]),
+                    ),
+                ])),
+            ),
+        ])));
+        let mut tree = Tree::default();
+        tree.update(&app).unwrap();
+        tree.update_for(&attrs, Some(10)).unwrap();
+        tree.roots = vec![(10, Some(42))];
+        let element = &tree.json()["elements"][0];
+        assert_eq!(element["traits"], json!(8724152321u64));
+        let names = element["trait_names"].as_array().unwrap();
+        assert!(
+            names.iter().any(|name| name == "Back Button"),
+            "trait_names {names:?} should name bit 27"
+        );
+        assert!(names.iter().any(|name| name == "Button"));
+    }
 }
