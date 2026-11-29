@@ -56,7 +56,7 @@ npm run build:native                              # Rebuild build/poki-native an
 cargo test --manifest-path native/bridge/Cargo.toml
 ```
 
-`npm run build:native` and `cargo test` need `.deps/idevice`, which `./bin/setup` fetches. `.github/workflows/tests.yml` runs the full setup and every test file on Ubuntu; keep it passing.
+`npm run build:native` and `cargo test` need `.deps/idevice`, which `./bin/setup` fetches through `bin/build-idevice`. `.github/workflows/tests.yml` runs the full setup and every test file on Ubuntu; keep it passing. `.github/workflows/preview.yml` builds the native helpers for linux-x64, linux-arm64 and darwin-arm64 into `prebuilt/<platform>-<arch>/` and publishes the package to pkg.pr.new on every pull request and push to `master` ([preview packages](docs/install.md#preview-packages)); keep it passing too.
 
 - **Write regression tests that fail on the old code.** Every bug fix needs a test that reproduces the defect before the fix and passes after it.
 - **Keep both hosts in mind.** A change to a host command needs a Linux path (`pymobiledevice3`, `plistutil`, `zip`/`unzip`) next to the macOS one (`devicectl`, `plutil`, `ditto`).

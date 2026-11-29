@@ -2,7 +2,7 @@
 
 This inventory accompanies [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). It records source repositories and declared licenses for the locked npm packages, the normal/build dependencies of the macOS arm64 native bridge and idevice tools, and the libraries reported by sharp’s macOS arm64 libvips bundle. The dependency packages retain their complete upstream license and copyright notices.
 
-Versions are taken from `package-lock.json`, `native/bridge/Cargo.lock`, and the lockfile at the idevice revision pinned in `bin/setup`. npm source links come from the published metadata for each exact package version; Rust source links and license expressions come from the corresponding published Cargo manifests. This is a source inventory, not a change to any component’s license.
+Versions are taken from `package-lock.json`, `native/bridge/Cargo.lock`, and the lockfile at the idevice revision pinned in `bin/build-idevice`. npm source links come from the published metadata for each exact package version; Rust source links and license expressions come from the corresponding published Cargo manifests. This is a source inventory, not a change to any component’s license.
 
 ## npm packages
 

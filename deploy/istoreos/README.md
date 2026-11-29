@@ -49,7 +49,7 @@ docker run -d --name poki-build \
 docker wait poki-build
 ```
 
-`deploy/istoreos/build-poki.sh` clones `jkcoxson/idevice` at the revision `bin/setup` pins, builds `idevice-tools`, then builds `poki-native` into `/out`. It overrides the workspace profile (`lto = false`, `codegen-units = 16`); the default `lto = true` makes this take far longer than the ~42 minutes measured at `JOBS=2`.
+`deploy/istoreos/build-poki.sh` clones `jkcoxson/idevice` at the revision `bin/build-idevice` pins, builds `idevice-tools`, then builds `poki-native` into `/out`. It overrides the workspace profile (`lto = false`, `codegen-units = 16`); the default `lto = true` makes this take far longer than the ~42 minutes measured at `JOBS=2`.
 
 `JOBS=1` or `JOBS=2`. Four A55 cores and no swap will OOM at higher parallelism. `docker wait` blocks until the build exits, which is the only signal that it finished: `docker run -d` returns immediately.
 
