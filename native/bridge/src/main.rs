@@ -127,8 +127,9 @@ struct InputMedia {
     client: idevice::core_device::DisplayServiceClient<Box<dyn ReadWrite>>,
     receivers: tokio::task::JoinSet<()>,
     ready_at: tokio::time::Instant,
-    last_input: tokio::time::Instant,
-    last_activity: tokio::time::Instant,
+    /// When the session is released if nobody watches the screen: INPUT_MEDIA_HOLD after the last
+    /// input, or sooner once the last viewer leaves (remote.rs). Reads neither extend nor end it.
+    release_at: tokio::time::Instant,
     /// The display the video shows; a fold or panel switch restarts the session (remote.rs).
     display_id: i64,
     /// Receives this session's video. Subscribers keep the session open (`streaming`).
@@ -152,6 +153,10 @@ impl InputMedia {
         rsd: &mut RsdHandshake,
         hub: &std::sync::Arc<video::VideoHub>,
     ) -> Result<Self> {
+        #[cfg(test)]
+        if let Some(opened) = remote::tests::open_media(hub).await {
+            return opened;
+        }
         let display = display::active(adapter, rsd).await?;
         let display_id = display::route(display.as_ref()).media_display;
         let stream = stream::start_screen_media_stream(adapter, rsd, display_id)
@@ -190,8 +195,9 @@ impl InputMedia {
             client: stream.client,
             receivers,
             ready_at,
-            last_input: ready_at,
-            last_activity: ready_at,
+            // Held only once an input is sent: a session opened for an input that is then refused,
+            // or for a viewer who leaves, is not held for INPUT_MEDIA_HOLD.
+            release_at: ready_at,
             display_id,
             hub: hub.clone(),
             alive,
@@ -773,12 +779,12 @@ async fn execute_connected(
     hub: &std::sync::Arc<video::VideoHub>,
 ) -> Result<Value> {
     if !request.uses_input_media() {
-        // A read long after the last input releases the session, unless someone watches the
-        // screen through it.
+        // A read does not hold the session: one still running when the hold after the last input
+        // ends releases it, unless someone watches the screen through it.
         let max_hold = media
             .as_ref()
             .filter(|m| !m.streaming())
-            .map(|m| m.last_input + remote::INPUT_MEDIA_MAX_READ_HOLD);
+            .map(|m| m.release_at);
         let op = async {
             if let Request::LaunchApp(request) = request {
                 return match apps::launch(adapter, rsd, request).await {
@@ -1071,9 +1077,7 @@ async fn execute_connected(
         .is_ok_and(|value| value["outcome"] != "not_sent" && value["sent"] != false)
         && let Some(media) = media.as_mut()
     {
-        let now = tokio::time::Instant::now();
-        media.last_input = now;
-        media.last_activity = now;
+        media.release_at = tokio::time::Instant::now() + remote::INPUT_MEDIA_HOLD;
     }
     action
 }

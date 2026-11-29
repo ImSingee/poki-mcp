@@ -86,16 +86,18 @@ function tooMany(value, found) {
 
 // The frame of the scrolling element a caller named, as it is on screen now.
 async function containerBox(ctx, label) {
-  const { elements } = await readStructure(ctx, justReadMs);
+  const { elements } = await readStructure(ctx, justReadMs, { current: true });
   const found = matching(elements, label, true), candidates = found.length ? found : matching(elements, label);
   if (!candidates.length) throw new Error(`No visible container matches ${JSON.stringify(label)}. Nothing was scrolled. Give x and y inside the list instead.`);
   const element = candidates.sort((a, b) => area(b) - area(a))[0];
   return element.frame ?? element;
 }
 
-// A failed accessibility read counts as an empty tree, so OCR still gets its turn.
-async function readStructure(ctx, maxAge) {
-  try { return await ctx.structure(maxAge); }
+// A failed accessibility read counts as an empty tree, so OCR still gets its turn. options.current:
+// a read this call took with no input since will do (DeviceContext.currentRead); a poll for a
+// change never passes it.
+async function readStructure(ctx, maxAge, options) {
+  try { return await ctx.structure(maxAge, options); }
   catch (error) { if (stopped(error)) throw error; return { elements: [], unreadable: error.message }; }
 }
 
@@ -127,7 +129,10 @@ async function locate(ctx, find, describe, mustHold, verify = true) {
         // phone-sized image takes seconds.
         if (attempt && remaining() <= 0) break;
         checkWork();
-        seen = await deadline(Math.max(1, remaining()), () => readStructure(ctx, verify && attempt === 0 ? justReadMs : 0));
+        // The first attempt may use the read this call took before it (the one its effect is
+        // measured against); a target not found, or not yet holding its place, is read again.
+        const first = verify && attempt === 0;
+        seen = await deadline(Math.max(1, remaining()), () => readStructure(ctx, first ? justReadMs : 0, { current: first }));
         checkWork();
         let found = find(seen.elements);
         const elapsed = performance.now() - started, quiet = performance.now() - ctx.lastInputAt > quietMs;
@@ -477,14 +482,14 @@ export async function interaction(ctx, name, args) {
       const inputs = args.field ? namedInputs : elements => elements.filter(e => visible(e) && isTextInput(e));
       const physical = (await ctx.target()).kind === 'physical';
       if (ctx.inBatch && args.field && !named) {
-        const seen = await readStructure(ctx, justReadMs);
+        const seen = await readStructure(ctx, justReadMs, { current: true });
         const fields = seen.elements.filter(e => visible(e) && isTextInput(e));
         if (fields.length === 1 && fields[0].focused && !namedInputs(seen.elements).length) {
           throw new Error(`Requested field is not visible: ${JSON.stringify(args.field)}. The current focused text field is ${JSON.stringify(fieldKey(fields[0]))}. Nothing was typed. Use its exact observed label with fill if it is the intended field; field names are not translated.`);
         }
       }
       let aim = named ? await point(args) : undefined;
-      let shown = named ? (await readStructure(ctx, 0)).elements : [];
+      let shown = named ? (await readStructure(ctx, 0, { current: true })).elements : [];
       const referred = args.ref && ctx.elements.find(e => e.ref === args.ref.toLowerCase())?.object_id;
       // A ref names a field even after it has moved; coordinates name whatever is there now.
       let target = named
@@ -510,12 +515,13 @@ export async function interaction(ctx, name, args) {
       if (!here) {
         aim ??= center(target);
         const isAimed = known ? e => isTextInput(e) && sameField(e, known) : e => covers(e, aim);
-        const focusedElements = async () => {
-          const { elements } = await readStructure(ctx, 0);
+        // The first look may use the read that found the field; after a tap each look is new.
+        const focusedElements = async (current = false) => {
+          const { elements } = await readStructure(ctx, 0, { current });
           refuseLookalikes(elements);
           return elements.filter(e => e.focused);
         };
-        let focused = await focusedElements();
+        let focused = await focusedElements(true);
         here = focused.find(isAimed);
         // A device can lose a tap, so the field gets a second one, unless the first gave focus to something else.
         for (let taps = 0; !here && taps < 2; taps++) {
@@ -625,7 +631,7 @@ export async function interaction(ctx, name, args) {
     case 'go_back': {
       const f = await frame();
       await ctx.settle();
-      const { elements } = await readStructure(ctx, 0);
+      const { elements } = await readStructure(ctx, 0, { current: true, settled: true });
       // iOS marks the navigation back button with its own trait bit (1 << 27) whatever its label —
       // the label is the previous page's title, so the text match below never sees it. The traits
       // value passes 2^32, so the bit is tested by division rather than a 32-bit bitwise operator.

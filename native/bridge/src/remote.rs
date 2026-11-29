@@ -89,7 +89,10 @@ struct Streaming {
     retry_at: Option<tokio::time::Instant>,
     backoff: Duration,
     panels_checked_at: Option<tokio::time::Instant>,
+    /// When the last restart finished, and how long after it an unanswered keyframe request may
+    /// restart the session again (MEDIA_RESTART, doubling while requests keep coming).
     restarted_at: Option<tokio::time::Instant>,
+    restart_gap: Duration,
     /// When maintenance runs next. Kept across requests: a client polling more often than
     /// STREAM_MAINTENANCE must not postpone it for ever.
     maintain_at: Option<tokio::time::Instant>,
@@ -101,8 +104,14 @@ struct Streaming {
 const STREAM_MAINTENANCE: Duration = Duration::from_millis(500);
 /// A phone with several panels is asked which one is active this often while subscribed.
 const PANEL_CHECK: Duration = Duration::from_secs(2);
-/// An unanswered keyframe request restarts the media session at most this often.
+/// An unanswered keyframe request restarts the media session at most this long after the previous
+/// restart finished. Each further restart for keyframes doubles the gap, up to MEDIA_RESTART_MAX,
+/// and while input is being sent through the session (within INPUT_MEDIA_HOLD of the last input)
+/// the gap is MEDIA_RESTART_MAX: a subscriber that keeps losing its place cannot keep restarting
+/// the session input depends on, and each restart costs the next input a reopen and its warmup.
+/// A minute with no restart and no request outstanding starts again at MEDIA_RESTART.
 const MEDIA_RESTART: Duration = Duration::from_secs(5);
+const MEDIA_RESTART_MAX: Duration = Duration::from_secs(60);
 /// Why the screen is not live, for the subscribers' status records.
 const MEDIA_RESTARTING: &str = "The iPhone's screen video is restarting.";
 const MEDIA_STOPPED: &str = "The iPhone's screen video stopped.";
@@ -194,10 +203,7 @@ impl Session {
         if media.streaming() {
             return None;
         }
-        Some(
-            (media.last_activity + INPUT_MEDIA_IDLE_TIMEOUT)
-                .min(media.last_input + INPUT_MEDIA_MAX_READ_HOLD),
-        )
+        Some(media.release_at)
     }
 
     /// Ends the input hold. The media session stays open while someone watches the screen.
@@ -276,17 +282,15 @@ impl Session {
         Ok(())
     }
 
-    /// After the last viewer leaves, the session idles as after an input: it is released
-    /// INPUT_MEDIA_IDLE_TIMEOUT later, not at once for an input long ago.
+    /// The last viewer leaving releases the session VIEWER_RELEASE later, whenever the last input
+    /// was: closing the panel frees the camera and microphone at once, not after an input hold.
     fn notice_viewers(&mut self) {
         let watched = self.stream.hub.subscribers() > 0;
         if self.stream.watched
             && !watched
             && let Some(media) = self.connection.as_mut().and_then(|c| c.media.as_mut())
         {
-            let now = tokio::time::Instant::now();
-            media.last_activity = now;
-            media.last_input = media.last_input.max(now);
+            media.release_at = tokio::time::Instant::now() + VIEWER_RELEASE;
         }
         self.stream.watched = watched;
     }
@@ -317,11 +321,29 @@ impl Session {
         }
         let now = tokio::time::Instant::now();
         self.stream.maintain_at = Some(now + STREAM_MAINTENANCE);
-        let mut restart = self.stream.hub.keyframe_overdue(now)
+        // A minute with no restart and nothing asked: the next restart is a first one again.
+        if !self.stream.hub.keyframe_wanted()
             && self
                 .stream
                 .restarted_at
-                .is_none_or(|at| now.duration_since(at) >= MEDIA_RESTART);
+                .is_some_and(|at| now.duration_since(at) >= MEDIA_RESTART_MAX)
+        {
+            self.stream.restarted_at = None;
+        }
+        let first = self.stream.restarted_at.is_none();
+        let input_held = self
+            .connection
+            .as_ref()
+            .and_then(|c| c.media.as_ref())
+            .is_some_and(|media| media.release_at > now);
+        let backoff = self.stream.restart_gap.max(MEDIA_RESTART);
+        let gap = if input_held { MEDIA_RESTART_MAX } else { backoff };
+        let keyframe = self.stream.hub.keyframe_overdue(now)
+            && self
+                .stream
+                .restarted_at
+                .is_none_or(|at| now.duration_since(at) >= gap);
+        let mut restart = keyframe;
         if let Some(connection) = self.connection.as_mut()
             && let Some(media) = connection.media.as_ref()
             && super::display::several_known(&connection.rsd)
@@ -340,12 +362,28 @@ impl Session {
             }
         }
         if restart {
-            self.stream.restarted_at = Some(now);
             // Told before closing: reopening can take as long as building a tunnel. The first
             // frame of the new session tells subscribers it is live again.
             self.stream.hub.media_down(MEDIA_RESTARTING);
             let _ = self.close_media().await;
         }
+        self.reopen_media(now).await;
+        if restart {
+            // Counted from the end: a slow reopen is not followed by another restart at once.
+            self.stream.restarted_at = Some(tokio::time::Instant::now());
+            if keyframe {
+                self.stream.restart_gap = if first {
+                    MEDIA_RESTART
+                } else {
+                    (backoff * 2).min(MEDIA_RESTART_MAX)
+                };
+            }
+        }
+    }
+
+    /// Reopens a watched screen's media session that is not delivering, unless a failed reopen
+    /// is still backing off.
+    async fn reopen_media(&mut self, now: tokio::time::Instant) {
         let healthy = self
             .connection
             .as_ref()
@@ -478,13 +516,6 @@ impl Session {
             .await;
             let error = match result {
                 Ok(Ok(value)) => {
-                    if !action.uses_input_media()
-                        && value["outcome"] != "not_sent"
-                        && value["sent"] != false
-                        && let Some(m) = media.as_mut()
-                    {
-                        m.last_activity = tokio::time::Instant::now();
-                    }
                     if self
                         .input_media_deadline()
                         .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
@@ -752,8 +783,15 @@ async fn reply(session: &mut Session, line: &str) -> Value {
     response.unwrap_or_else(|e| json!({"isError":true,"transport_error":true,"error":e.to_string(),"screen_change_verified":false}))
 }
 
-const INPUT_MEDIA_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
-pub(super) const INPUT_MEDIA_MAX_READ_HOLD: Duration = Duration::from_secs(5);
+/// How long the input media session stays open after the last input while nobody watches the
+/// screen. An agent's next call comes after its model has thought, seconds later: within the hold it
+/// reuses the session instead of reopening displayservice and waiting for its warmup. The open
+/// session keeps the iPhone's camera and microphone busy for that long. Reads (an agent polling the
+/// screen) neither extend it nor end it early; `release_input`, a disconnect, a reconnect and an app
+/// installation end it at once.
+pub(super) const INPUT_MEDIA_HOLD: Duration = Duration::from_secs(10);
+/// How long the session stays open after the last viewer of the screen leaves.
+const VIEWER_RELEASE: Duration = Duration::from_secs(1);
 
 async fn sleep_until(deadline: Option<tokio::time::Instant>) {
     match deadline {
@@ -769,6 +807,24 @@ async fn with_media_deadline<T>(
     session: &mut Session,
     future: impl std::future::Future<Output = T>,
 ) -> T {
+    media_deadline(session, future, true).await
+}
+
+/// As `with_media_deadline`, for a request being taken or answered: idle input media is still
+/// released on time, but the stream is not maintained meanwhile. A restart takes seconds, and one
+/// begun after a request was accepted would hold that request behind it.
+async fn while_serving<T>(
+    session: &mut Session,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    media_deadline(session, future, false).await
+}
+
+async fn media_deadline<T>(
+    session: &mut Session,
+    future: impl std::future::Future<Output = T>,
+    maintain: bool,
+) -> T {
     tokio::pin!(future);
     let mut subscribers = session.stream.hub.watch();
     loop {
@@ -780,7 +836,11 @@ async fn with_media_deadline<T>(
             let _ = session.release_input().await;
         }
         let deadline = session.input_media_deadline();
-        let maintenance = session.maintenance_due();
+        let maintenance = if maintain {
+            session.maintenance_due()
+        } else {
+            None
+        };
         subscribers.borrow_and_update();
         tokio::select! {
             biased;
@@ -808,7 +868,7 @@ pub async fn serve(path: &str) -> Result<Value> {
         let output = reply(&mut session, &line).await;
         let mut bytes = serde_json::to_vec(&output)?;
         bytes.push(b'\n');
-        with_media_deadline(&mut session, async {
+        while_serving(&mut session, async {
             stdout.write_all(&bytes).await?;
             stdout.flush().await
         })
@@ -886,6 +946,40 @@ async fn subscribe(
     });
 }
 
+/// Greets a client and reads its request line, within five seconds. The stream is not maintained
+/// meanwhile (`while_serving`): the client sends its request only after the greeting, and a restart
+/// begun in that moment would hold the accepted request behind a reopen.
+async fn take_request(
+    session: &mut Session,
+    mut socket: tokio::net::UnixStream,
+) -> Option<(BufReader<tokio::net::UnixStream>, String)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    while_serving(session, async {
+        let hello = format!("{}\n", json!({"pid":std::process::id()}));
+        if socket.write_all(hello.as_bytes()).await.is_err() {
+            return None;
+        }
+        let mut stream = BufReader::new(socket);
+        let mut line = String::new();
+        // The local directory is private. Bound incomplete requests so an abandoned client cannot hold the device.
+        if !matches!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                (&mut stream).take(2 * 1024 * 1024 + 1).read_line(&mut line),
+            )
+            .await,
+            Ok(Ok(n)) if n > 0
+        ) {
+            return None;
+        }
+        if line.len() > 2 * 1024 * 1024 {
+            return None;
+        }
+        Some((stream, line))
+    })
+    .await
+}
+
 async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value> {
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -894,32 +988,8 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
     println!("{}", json!({"ready":true}));
     std::io::stdout().flush()?;
     loop {
-        let (mut socket, _) = with_media_deadline(&mut session, listener.accept()).await?;
-        let Some((mut stream, line)) = with_media_deadline(&mut session, async {
-            let hello = format!("{}\n", json!({"pid":std::process::id()}));
-            if socket.write_all(hello.as_bytes()).await.is_err() {
-                return None;
-            }
-            let mut stream = BufReader::new(socket);
-            let mut line = String::new();
-            // The local directory is private. Bound incomplete requests so an abandoned client cannot hold the device.
-            if !matches!(
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    (&mut stream).take(2 * 1024 * 1024 + 1).read_line(&mut line),
-                )
-                .await,
-                Ok(Ok(n)) if n > 0
-            ) {
-                return None;
-            }
-            if line.len() > 2 * 1024 * 1024 {
-                return None;
-            }
-            Some((stream, line))
-        })
-        .await
-        else {
+        let (socket, _) = with_media_deadline(&mut session, listener.accept()).await?;
+        let Some((mut stream, line)) = take_request(&mut session, socket).await else {
             continue;
         };
         if serde_json::from_str::<Value>(&line)
@@ -945,11 +1015,6 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
             _ => None,
         };
         let read_only = request.as_ref().is_ok_and(Request::read_only);
-        let previous_activity = session
-            .connection
-            .as_ref()
-            .and_then(|c| c.media.as_ref())
-            .map(|m| m.last_activity);
         let mut byte = [0u8; 1];
         let (output, abandoned) = if read_only {
             // Draining an observation preserves service framing when its caller stops waiting.
@@ -974,25 +1039,18 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
                 }
             }
         };
-        if abandoned {
-            if let (Some(previous), Some(media)) = (
-                previous_activity,
-                session.connection.as_mut().and_then(|c| c.media.as_mut()),
-            ) {
-                media.last_activity = previous;
-            }
-            if session
+        if abandoned
+            && session
                 .input_media_deadline()
                 .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
-            {
-                let _ = session.release_input().await;
-            }
+        {
+            let _ = session.release_input().await;
         }
         let mut bytes = serde_json::to_vec(&output)?;
         bytes.push(b'\n');
         let delivered = !abandoned
             && matches!(
-                with_media_deadline(
+                while_serving(
                     &mut session,
                     tokio::time::timeout(
                         Duration::from_secs(5),
@@ -1015,7 +1073,7 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use idevice::{
         ReadWrite, RsdService as _,
@@ -1036,6 +1094,49 @@ mod tests {
     thread_local! {
         // Receives the phone end of every tunnel the session builds.
         static PHONE: RefCell<Option<mpsc::UnboundedSender<DuplexStream>>> = const { RefCell::new(None) };
+        // While set, media sessions open here instead of on a phone (`open_media`).
+        static MEDIA: RefCell<Option<MediaPhone>> = const { RefCell::new(None) };
+    }
+
+    /// A phone whose media sessions take `open` to start and then deliver nothing, as a still
+    /// screen whose phone ignores keyframe requests. `opened` counts them.
+    #[derive(Default)]
+    struct MediaPhone {
+        open: Duration,
+        opened: usize,
+        /// Keeps each session's video feed open, so it stays alive until it is closed.
+        feeds: Vec<mpsc::UnboundedSender<crate::video::Datagram>>,
+    }
+
+    fn media_phone(open: Duration) {
+        MEDIA.with(|slot| {
+            *slot.borrow_mut() = Some(MediaPhone {
+                open,
+                ..Default::default()
+            })
+        });
+    }
+
+    fn media_opened() -> usize {
+        MEDIA.with(|slot| slot.borrow().as_ref().map_or(0, |phone| phone.opened))
+    }
+
+    /// `InputMedia::connect` in tests: a media session from the `MEDIA` phone, with the same one-second
+    /// warmup a phone's has. None when no test set one up.
+    pub(crate) async fn open_media(hub: &Arc<VideoHub>) -> Option<Result<InputMedia>> {
+        let open = MEDIA.with(|slot| slot.borrow().as_ref().map(|phone| phone.open))?;
+        tokio::time::sleep(open).await;
+        let now = tokio::time::Instant::now();
+        let (mut media, _closed, video, _rtcp) = watched_media(hub, now).await;
+        media.ready_at = now + Duration::from_millis(1000);
+        media.release_at = media.ready_at;
+        MEDIA.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let phone = slot.as_mut().unwrap();
+            phone.opened += 1;
+            phone.feeds.push(video);
+        });
+        Some(Ok(media))
     }
 
     fn tunnel() -> (Connection, DuplexStream) {
@@ -1588,8 +1689,7 @@ mod tests {
                 .unwrap(),
             receivers: tokio::task::JoinSet::new(),
             ready_at: now,
-            last_input: now,
-            last_activity: now,
+            release_at: now + INPUT_MEDIA_HOLD,
             display_id: 1,
             hub: Default::default(),
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -1689,8 +1789,7 @@ mod tests {
                 .unwrap(),
             receivers: tokio::task::JoinSet::new(),
             ready_at: now,
-            last_input: now,
-            last_activity: now,
+            release_at: now + INPUT_MEDIA_HOLD,
             display_id: 1,
             hub: Default::default(),
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -1775,8 +1874,7 @@ mod tests {
                     .unwrap(),
                 receivers,
                 ready_at: now,
-                last_input: now,
-                last_activity: now,
+                release_at: now + INPUT_MEDIA_HOLD,
                 display_id: 1,
                 hub: Default::default(),
                 alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -1785,8 +1883,8 @@ mod tests {
             (media, media_closed)
         };
 
-        // 1. In-flight read-only operation crossing INPUT_MEDIA_MAX_READ_HOLD releases media
-        // while keeping the live tunnel intact.
+        // 1. In-flight read-only operation crossing the hold after the last input releases media
+        // while keeping the live tunnel intact. Reads before it did not extend the hold.
         let start = tokio::time::Instant::now();
         let (media, mut slow_read_closed) = make_media(start).await;
         let (mut connection, phone) = tunnel();
@@ -1802,26 +1900,18 @@ mod tests {
             connection: Some(connection),
             stream: Streaming::default(),
         };
-        tokio::time::advance(INPUT_MEDIA_MAX_READ_HOLD - Duration::from_secs(1)).await;
-        session
-            .connection
-            .as_mut()
-            .unwrap()
-            .media
-            .as_mut()
-            .unwrap()
-            .last_activity = tokio::time::Instant::now();
+        tokio::time::advance(INPUT_MEDIA_HOLD - Duration::from_secs(1)).await;
         assert_eq!(
             session.input_media_deadline(),
-            Some(start + INPUT_MEDIA_MAX_READ_HOLD)
+            Some(start + INPUT_MEDIA_HOLD)
         );
         let closed_at = tokio::spawn(async move {
             assert!(slow_read_closed.recv().await.is_none());
             start.elapsed()
         });
         assert!(session.request(json!({"op":"ax_tree"})).await.is_err());
-        assert_eq!(closed_at.await.unwrap(), INPUT_MEDIA_MAX_READ_HOLD);
-        assert!(start.elapsed() > INPUT_MEDIA_MAX_READ_HOLD);
+        assert_eq!(closed_at.await.unwrap(), INPUT_MEDIA_HOLD);
+        assert!(start.elapsed() > INPUT_MEDIA_HOLD);
         assert!(session.connection.as_ref().unwrap().media.is_none());
         assert!(
             session
@@ -1845,7 +1935,7 @@ mod tests {
         assert_eq!(refused["outcome"], "not_sent");
         assert_eq!(
             session.input_media_deadline(),
-            Some(reset_now + INPUT_MEDIA_IDLE_TIMEOUT)
+            Some(reset_now + INPUT_MEDIA_HOLD)
         );
         // Reconnect releases open input media immediately while preserving the working tunnel if replacement fails.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1896,7 +1986,7 @@ mod tests {
             while !client_socket.exists() {
                 tokio::task::yield_now().await;
             }
-            tokio::time::sleep(INPUT_MEDIA_IDLE_TIMEOUT - Duration::from_millis(100)).await;
+            tokio::time::sleep(INPUT_MEDIA_HOLD - Duration::from_millis(100)).await;
             let stalled = tokio::net::UnixStream::connect(&client_socket)
                 .await
                 .unwrap();
@@ -1909,8 +1999,8 @@ mod tests {
                 "idle input media session was not closed during stalled client read"
             );
             assert!(
-                reset_now.elapsed() >= INPUT_MEDIA_IDLE_TIMEOUT
-                    && reset_now.elapsed() < INPUT_MEDIA_IDLE_TIMEOUT + Duration::from_secs(1),
+                reset_now.elapsed() >= INPUT_MEDIA_HOLD
+                    && reset_now.elapsed() < INPUT_MEDIA_HOLD + Duration::from_secs(1),
                 "stalled client connection delayed idle media release: {:?}",
                 reset_now.elapsed()
             );
@@ -1992,8 +2082,7 @@ mod tests {
                 .unwrap(),
             receivers,
             ready_at: now,
-            last_input: now,
-            last_activity: now,
+            release_at: now + INPUT_MEDIA_HOLD,
             display_id: 1,
             hub: Default::default(),
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -2227,8 +2316,7 @@ mod tests {
                 .unwrap(),
             receivers,
             ready_at: now,
-            last_input: now,
-            last_activity: now,
+            release_at: now + INPUT_MEDIA_HOLD,
             display_id: 1,
             hub: hub.clone(),
             alive,
@@ -2249,7 +2337,8 @@ mod tests {
     }
 
     // Reads, a failed read, an explicit release and a long idle keep a watched screen's media
-    // session; the last viewer leaving releases it INPUT_MEDIA_IDLE_TIMEOUT later.
+    // session; the last viewer leaving releases it VIEWER_RELEASE later, however recent the last
+    // input was (closing the panel frees the camera and microphone at once).
     #[tokio::test(start_paused = true)]
     async fn a_watched_screen_keeps_its_media_until_a_second_after_the_last_viewer_leaves() {
         let (sender, _phones) = mpsc::unbounded_channel();
@@ -2273,7 +2362,7 @@ mod tests {
             },
         };
         let viewer = hub.subscribe();
-        tokio::time::advance(INPUT_MEDIA_MAX_READ_HOLD * 2).await;
+        tokio::time::advance(INPUT_MEDIA_HOLD * 2).await;
         assert!(
             Box::pin(session.request(json!({"op":"ax_tree","wait_ms":200})))
                 .await
@@ -2286,6 +2375,9 @@ mod tests {
             "a watched screen's media session was released"
         );
         assert!(media_closed.try_recv().is_err());
+        // An input just before the panel closes does not hold the session after it.
+        session.connection.as_mut().unwrap().media.as_mut().unwrap().release_at =
+            tokio::time::Instant::now() + INPUT_MEDIA_HOLD;
         drop(viewer);
         let left = tokio::time::Instant::now();
         let ((), closed_after) = tokio::join!(
@@ -2296,12 +2388,184 @@ mod tests {
             }
         );
         assert!(
-            closed_after >= INPUT_MEDIA_IDLE_TIMEOUT
-                && closed_after < INPUT_MEDIA_IDLE_TIMEOUT + Duration::from_millis(600),
+            closed_after >= VIEWER_RELEASE
+                && closed_after < VIEWER_RELEASE + Duration::from_millis(600),
             "released {closed_after:?} after the last viewer left"
         );
         assert!(session.connection.as_ref().unwrap().media.is_none());
         PHONE.with(|slot| slot.borrow_mut().take());
+    }
+
+    /// A session on a fake phone that accepts touches, with media sessions from `media_phone`.
+    fn touch_session(hub: &Arc<VideoHub>) -> Session {
+        let (connection, phone) = tunnel();
+        let touch = connection.rsd.services[crate::Hid::rsd_service_name().as_ref()].port;
+        tokio::spawn(answer(phone, vec![touch], None));
+        Session {
+            transport: Transport::Local("fixture-phone".into()),
+            control: None,
+            connection: Some(connection),
+            stream: Streaming {
+                hub: hub.clone(),
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn tap(session: &mut Session) -> Duration {
+        let started = tokio::time::Instant::now();
+        let reply = Box::pin(session.request(json!({"op":"tap","x":100,"y":200})))
+            .await
+            .unwrap();
+        assert_eq!(reply["sent"], true, "{reply}");
+        started.elapsed()
+    }
+
+    // An agent's calls come seconds apart, after its model has thought. One within INPUT_MEDIA_HOLD
+    // of the last input reuses the media session, without a reopen or its warmup; one after the
+    // hold opens a new session.
+    #[tokio::test(start_paused = true)]
+    async fn inputs_within_the_hold_share_one_media_session_and_one_after_it_reopens() {
+        media_phone(Duration::from_millis(500));
+        let hub: Arc<VideoHub> = Default::default();
+        let mut session = touch_session(&hub);
+        let first = tap(&mut session).await;
+        assert_eq!(media_opened(), 1);
+        assert!(first >= Duration::from_millis(1500), "the first tap skipped the warmup: {first:?}");
+        // The model thinks for three seconds; the helper idles meanwhile.
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(3)))).await;
+        let second = tap(&mut session).await;
+        assert_eq!(media_opened(), 1, "a tap 3 s after the last one reopened the media session");
+        assert!(second < Duration::from_millis(500), "the second tap waited {second:?}");
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(11)))).await;
+        assert!(
+            session.connection.as_ref().unwrap().media.is_none(),
+            "the media session outlived the hold after the last input"
+        );
+        tap(&mut session).await;
+        assert_eq!(media_opened(), 2, "a tap after the hold did not open a new session");
+        MEDIA.with(|slot| slot.borrow_mut().take());
+    }
+
+    // A request accepted as stream maintenance falls due is read and answered before the stream is
+    // maintained: a restart begun while its client sends it would hold it behind a reopen.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_is_answered_before_overdue_maintenance_restarts_the_stream() {
+        use tokio::io::AsyncBufReadExt;
+        media_phone(Duration::from_secs(6));
+        let hub: Arc<VideoHub> = Default::default();
+        let (media, mut media_closed, _video, _rtcp) =
+            watched_media(&hub, tokio::time::Instant::now()).await;
+        let mut session = touch_session(&hub);
+        session.connection.as_mut().unwrap().media = Some(media);
+        let _viewer = hub.subscribe();
+        // A viewer asked for a key frame the phone ignores, and the last request kept the helper
+        // busy past the next maintenance.
+        hub.want_keyframe();
+        tokio::time::advance(Duration::from_secs(3)).await;
+        session.stream.maintain_at = Some(tokio::time::Instant::now());
+        let (helper, client) = tokio::net::UnixStream::pair().unwrap();
+        let client = async move {
+            let mut client = BufReader::new(client);
+            let mut hello = String::new();
+            client.read_line(&mut hello).await.unwrap();
+            client.get_mut().write_all(b"{\"op\":\"tap\",\"x\":100,\"y\":200}\n").await.unwrap();
+            client
+        };
+        let accepted = tokio::time::Instant::now();
+        let (taken, _client) = tokio::join!(Box::pin(take_request(&mut session, helper)), client);
+        let (_, line) = taken.expect("the request was not read");
+        assert!(line.contains("\"tap\""), "{line}");
+        assert!(
+            matches!(media_closed.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "the media session was restarted before the request was read"
+        );
+        assert_eq!(media_opened(), 0);
+        // The tap goes over the open session at once; maintenance restarts the stream afterwards.
+        tap(&mut session).await;
+        assert!(
+            accepted.elapsed() < Duration::from_millis(500),
+            "the tap was answered {:?} after it was accepted",
+            accepted.elapsed()
+        );
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(1)))).await;
+        assert_eq!(media_opened(), 1, "the overdue keyframe request never restarted the stream");
+        MEDIA.with(|slot| slot.borrow_mut().take());
+    }
+
+    // An agent taps every two seconds while a viewer keeps asking for key frames the phone ignores
+    // (it lags behind each new one). One restart answers the first request; the viewer cannot keep
+    // restarting the session the taps use, and no tap waits for more than one reopen. With restarts
+    // spaced from their start, a reopen slower than that spacing made them run back to back.
+    async fn lagging_viewer_during_taps(reopen: Duration) {
+        media_phone(reopen);
+        let hub: Arc<VideoHub> = Default::default();
+        let (media, _media_closed, _video, _rtcp) =
+            watched_media(&hub, tokio::time::Instant::now()).await;
+        let mut session = touch_session(&hub);
+        session.connection.as_mut().unwrap().media = Some(media);
+        let _viewer = hub.subscribe();
+        let started = tokio::time::Instant::now();
+        // How much longer than its second of idling an agent's step (the idling, then a tap) took:
+        // the time the helper spent elsewhere when the tap came, and the tap itself.
+        let mut slowest = Duration::ZERO;
+        for _ in 0..30 {
+            let step = tokio::time::Instant::now();
+            for _ in 0..2 {
+                hub.want_keyframe();
+                Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_millis(500)))).await;
+            }
+            tap(&mut session).await;
+            slowest = slowest.max(step.elapsed() - Duration::from_secs(1));
+        }
+        let opened = media_opened();
+        MEDIA.with(|slot| slot.borrow_mut().take());
+        assert_eq!(
+            opened, 1,
+            "a lagging viewer restarted the media session {opened} times in {:?}",
+            started.elapsed()
+        );
+        // A tap waits for at most one reopen, its warmup and the touch itself.
+        assert!(
+            slowest < reopen + Duration::from_millis(1000 + 300 + 500),
+            "a tap waited {slowest:?} beyond its step's idling"
+        );
+        assert!(started.elapsed() < Duration::from_secs(60) + reopen + Duration::from_secs(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lagging_viewer_restarts_the_session_input_uses_at_most_once_a_minute() {
+        lagging_viewer_during_taps(Duration::from_millis(1200)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_reopen_is_not_followed_by_another_restart_while_input_is_sent() {
+        lagging_viewer_during_taps(Duration::from_secs(6)).await;
+    }
+
+    // Without input, a viewer that keeps asking still gets restarts, further and further apart, and
+    // a minute with nothing asked starts the spacing afresh.
+    #[tokio::test(start_paused = true)]
+    async fn keyframe_restarts_back_off_while_requests_keep_coming() {
+        media_phone(Duration::from_millis(1200));
+        let hub: Arc<VideoHub> = Default::default();
+        let (mut media, _media_closed, _video, _rtcp) =
+            watched_media(&hub, tokio::time::Instant::now()).await;
+        media.release_at = tokio::time::Instant::now();
+        let mut session = touch_session(&hub);
+        session.connection.as_mut().unwrap().media = Some(media);
+        let _viewer = hub.subscribe();
+        for _ in 0..75 {
+            hub.want_keyframe();
+            Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(1)))).await;
+        }
+        // Restarts about 5, 10 and 20 s apart: four in 75 s, where a five-second spacing made 14.
+        assert_eq!(media_opened(), 4);
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(61)))).await;
+        hub.want_keyframe();
+        Box::pin(with_media_deadline(&mut session, tokio::time::sleep(Duration::from_secs(4)))).await;
+        assert_eq!(media_opened(), 5, "a request after a quiet minute was not answered by a restart");
+        MEDIA.with(|slot| slot.borrow_mut().take());
     }
 
     /// A directory for a test's Unix socket. Under /tmp, not TMPDIR: a long TMPDIR (macOS's per-user
