@@ -54,16 +54,20 @@ missing components and say how to install each one.
 The npm package carries prebuilt native helpers for linux-x64,
 linux-arm64 and darwin-arm64 and runs no install scripts:
 
+No release is on the npm registry yet: install the newest build of
+`master` from its pkg.pr.new URL, not by the bare name `poki-mcp`.
+
 ```sh
-pnpm add -g poki-mcp      # or: npm install -g poki-mcp
+npm install -g https://pkg.pr.new/ImSingee/poki-mcp@master   # or: pnpm add -g
 poki doctor               # which host components are present or missing
-claude mcp add --scope user poki-mcp -- poki mcp   # or: npx -y poki-mcp mcp
+claude mcp add --scope user poki-mcp -- poki mcp
+# or, without installing: npx -y https://pkg.pr.new/ImSingee/poki-mcp@master mcp
 ```
 
-Until a release is on the npm registry, install a
-[preview package](docs/install.md#preview-packages) from its pkg.pr.new
-URL instead. See [Install the package](docs/install.md#install-the-package)
-for the flags of `poki mcp` and other clients (LobeHub included).
+A pull request's build is a
+[preview package](docs/install.md#preview-packages). See
+[Install the package](docs/install.md#install-the-package) for the flags
+of `poki mcp` and other clients (LobeHub included).
 
 ## Quick start (source checkout)
 

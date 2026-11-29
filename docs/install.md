@@ -10,12 +10,14 @@ For remote access, see [Remote iPhone over LAN or Tailscale](remote-iphone.md). 
 
 The `poki-mcp` package ships the native helpers prebuilt for `linux-x64`, `linux-arm64` and `darwin-arm64` in `prebuilt/<platform>-<arch>/`. It runs no install, postinstall or prepare scripts, so it installs the same with `npm install --ignore-scripts` and with pnpm's default of not running dependency build scripts. There is no separate setup step.
 
+No release is published on the npm registry yet, so install it from its pkg.pr.new URL, never by the bare name `poki-mcp`: that name on the registry is not this project's. `https://pkg.pr.new/ImSingee/poki-mcp@master` is the newest build of `master`; a pull request's or a commit's build is in [Preview packages](#preview-packages).
+
 ```sh
-pnpm add -g poki-mcp      # or: npm install -g poki-mcp
+npm install -g https://pkg.pr.new/ImSingee/poki-mcp@master   # or: pnpm add -g https://pkg.pr.new/ImSingee/poki-mcp@master
 poki doctor               # or: poki doctor --json
 ```
 
-Until a release of `poki-mcp` is on the npm registry, install a [preview package](#preview-packages) the same way, naming its URL instead of `poki-mcp`.
+Without installing it, `npx -y https://pkg.pr.new/ImSingee/poki-mcp@master doctor` runs the same check.
 
 `poki doctor` checks this host and starts nothing. For each component it prints `ok`, `MISSING` (required) or `optional` (missing, needed only by the features it names), with an installation hint:
 
@@ -25,21 +27,21 @@ Until a release of `poki-mcp` is on the npm registry, install a [preview package
 
 It exits 1 when a required component is missing, otherwise 0. A tool that needs a missing program says so and points to `poki doctor`.
 
-Register the stdio server with your client. `poki mcp` takes `--state-dir DIR`, `--approval-mode ask|host|allow` and `--tools default|all`, which set `POKI_MCP_STATE_DIR`, `POKI_MCP_APPROVAL_MODE` and `POKI_MCP_TOOLS`; a flag wins over its variable. `poki-mcp` is the same command as `poki mcp`.
+Register the stdio server with your client. `poki mcp` takes `--state-dir DIR`, `--approval-mode ask|host|allow` and `--tools default|all`, which set `POKI_MCP_STATE_DIR`, `POKI_MCP_APPROVAL_MODE` and `POKI_MCP_TOOLS`; a flag wins over its variable. `poki-mcp`, the command `npx` runs, is `poki mcp` unless its first argument is `doctor`, `update` or `help`.
 
 ```sh
 claude mcp add --scope user poki-mcp -- poki mcp
 codex mcp add poki-mcp -- poki mcp
 ```
 
-Without a global install, a client can start it with `npx -y poki-mcp mcp`. A LobeHub custom MCP connector of type STDIO, or any client that uses `mcpServers` JSON:
+Without a global install, a client can start it with `npx -y https://pkg.pr.new/ImSingee/poki-mcp@master mcp`. A LobeHub custom MCP connector of type STDIO, or any client that uses `mcpServers` JSON:
 
 ```json
 {
   "mcpServers": {
     "poki-mcp": {
       "command": "npx",
-      "args": ["-y", "poki-mcp", "mcp"]
+      "args": ["-y", "https://pkg.pr.new/ImSingee/poki-mcp@master", "mcp"]
     }
   }
 }
@@ -47,7 +49,7 @@ Without a global install, a client can start it with `npx -y poki-mcp mcp`. A Lo
 
 Add `"--approval-mode", "host"` (or `ask`, `allow`) to the arguments to choose the approval mode. In `host` mode, the default on a Linux host without a display, Poki shows no dialog and the client decides; LobeHub runs tools without asking by default (`auto`), so set the sensitive tools to require approval there (see [approval](tools.md#approval--clipboard-behavior)). The skill is in the package: copy `skills/poki-mcp` from the installed package (`$(npm root -g)/poki-mcp/skills/poki-mcp`, or `$(pnpm root -g)/poki-mcp/skills/poki-mcp`) to your client's skill directory.
 
-`poki update` in a package installation prints the package manager commands to update it. A preview build of a pull request or of `master` installs from its pkg.pr.new URL, for example `npm install -g https://pkg.pr.new/ImSingee/poki-mcp@<ref>`; see [Preview packages](#preview-packages).
+`poki update` in a package installation prints how to reinstall it from `https://pkg.pr.new/ImSingee/poki-mcp@master`. `npx` can keep using a copy it cached; remove `~/.npm/_npx` to fetch the newest build.
 
 On another platform, or to change the code, build from source as below. Prepare a physical iPhone as in [Physical iPhone setup](physical-iphone.md); the package includes `bin/prepare-device.mjs` and `bin/prepare-remote.mjs` (run them with `node` from the installed package directory).
 

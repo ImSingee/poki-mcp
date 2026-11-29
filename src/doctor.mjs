@@ -28,7 +28,7 @@ function binaryHint() {
   if (sourceCheckout()) return 'Run ./bin/setup in this checkout; it builds the native helpers.';
   const platform = `${process.platform}-${process.arch}`;
   return existsSync(prebuiltDirectory())
-    ? 'Reinstall the poki-mcp package; its prebuilt helpers are incomplete.'
+    ? 'Reinstall the poki-mcp package (npm install -g https://pkg.pr.new/ImSingee/poki-mcp@master, or the URL you installed it from); its prebuilt helpers are incomplete.'
     : `The poki-mcp package ships prebuilt helpers for linux-x64, linux-arm64 and darwin-arm64, not ${platform}. Build from source instead: see docs/install.md.`;
 }
 

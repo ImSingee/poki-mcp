@@ -86,9 +86,14 @@ async function verify(t, directory, commit, label) {
   };
   const tools = await listed(join(bin, 'poki'), ['mcp', '--state-dir', state]);
   for (const name of ['poki_mcp_status', 'list_devices', 'take_screenshot']) assert.ok(tools.includes(name), name);
-  // npx -y poki-mcp mcp runs the bin named after the package with "mcp" first.
+  // npx -y <package URL> mcp runs the bin named after the package with "mcp" first.
   const all = await listed(join(bin, 'poki-mcp'), ['mcp', '--state-dir', state, '--tools', 'all']);
   assert.ok(all.length > tools.length, '--tools all lists more tools than the default');
+  // Without "mcp" it is the server too, as npx -y <package URL> --state-dir DIR runs it.
+  assert.deepEqual(await listed(join(bin, 'poki-mcp'), ['--state-dir', state]), tools);
+  // npx -y <package URL> doctor runs the same bin, which runs doctor for that first argument.
+  const viaNpx = spawnSync(join(bin, 'poki-mcp'), ['doctor', '--json', '--state-dir', state], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(JSON.parse(viaNpx.stdout).installation, 'package', viaNpx.stderr);
   // Listing tools never starts the service.
   assert.ok(!existsSync(join(state, 'mcp.json')), 'no service started');
 }

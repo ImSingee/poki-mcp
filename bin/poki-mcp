@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// poki-mcp [options] runs poki mcp [options]. A leading "mcp" is accepted too, so
-// npx -y poki-mcp mcp (which runs this bin, named after the package) works as poki mcp.
+// The bin named after the package, which npx -y <package> runs. A first argument that is a poki
+// command (mcp, doctor, update, help) runs that command, so npx -y <package> doctor works; anything
+// else, including no arguments, runs poki mcp with those arguments.
 import { main } from '../src/cli.mjs';
 
+const commands = new Set(['mcp', 'doctor', 'update', 'help', '--help', '-h']);
 const args = process.argv.slice(2);
-await main(['mcp', ...(args[0] === 'mcp' ? args.slice(1) : args)]);
+await main(commands.has(args[0]) ? args : ['mcp', ...args]);

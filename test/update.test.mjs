@@ -140,10 +140,13 @@ for (const defaultBranch of ['main', 'master']) test(`poki update fast-forwards 
   // it names the package manager commands and the pkg.pr.new preview URL, and changes nothing.
   const download = await cli(packaged, ['update']);
   assert.equal(download.code, 0, download.stderr);
-  assert.match(download.stdout, /installed as the npm package poki-mcp/);
-  assert.match(download.stdout, /pnpm add poki-mcp@latest/);
-  assert.match(download.stdout, /npm install poki-mcp@latest/);
-  assert.match(download.stdout, /https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@/);
+  // No release is on the npm registry, so no command may name the bare package: whoever registers
+  // that name would run their code. Every install names the pkg.pr.new build of master.
+  assert.match(download.stdout, /No release is published on the npm registry/);
+  assert.match(download.stdout, /npm install -g https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master/);
+  assert.match(download.stdout, /pnpm add -g https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master/);
+  assert.match(download.stdout, /npx -y https:\/\/pkg\.pr\.new\/ImSingee\/poki-mcp@master mcp/);
+  assert.doesNotMatch(download.stdout, /(add|install|update|npx -y)( -g)? poki-mcp\b/);
   assert.match(download.stdout, /poki doctor/);
   assert.doesNotMatch(download.stdout, /agent|git fetch|bin\/setup/i);
   assert.deepEqual(await readdir(packaged), ['bin', 'package.json', 'src']);

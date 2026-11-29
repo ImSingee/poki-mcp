@@ -92,6 +92,7 @@ async function packageLayout(t, commands) {
   await cp(join(root, 'src'), join(installed, 'src'), { recursive: true });
   await cp(join(root, 'package.json'), join(installed, 'package.json'));
   await cp(join(root, 'bin/poki'), join(installed, 'bin/poki'));
+  await cp(join(root, 'bin/poki-mcp'), join(installed, 'bin/poki-mcp'));
   await symlink(join(root, 'node_modules'), join(installed, 'node_modules'));
   const helpers = join(installed, 'prebuilt', platform);
   await mkdir(helpers, { recursive: true });
@@ -100,8 +101,8 @@ async function packageLayout(t, commands) {
   for (const name of ['ocr', 'idevice-tools', 'idevice_id', 'simulator']) await writeFile(join(helpers, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   await mkdir(bin);
   for (const command of commands) await writeFile(join(bin, command), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const doctor = () => {
-    const result = spawnSync(process.execPath, [join(installed, 'bin/poki'), 'doctor', '--json', '--state-dir', state], { encoding: 'utf8', env: { PATH: bin, HOME: dir } });
+  const doctor = (command = 'poki') => {
+    const result = spawnSync(process.execPath, [join(installed, 'bin', command), 'doctor', '--json', '--state-dir', state], { encoding: 'utf8', env: { PATH: bin, HOME: dir } });
     return { code: result.status, report: JSON.parse(result.stdout || 'null'), stderr: result.stderr };
   };
   return { installed, helpers, bin, state, doctor };
@@ -160,4 +161,34 @@ test('poki doctor reports a running service without starting one', { timeout: 30
   assert.equal(report.daemon.listed_devices, 1);
   assert.equal(typeof report.daemon.status.total_tools, 'number');
   assert.equal(report.daemon.error, undefined);
+});
+
+// npx -y <package> runs the bin named after the package, poki-mcp. Its first argument picks a poki
+// command when it names one, so npx -y <package> doctor checks the host; otherwise it is poki mcp.
+test('poki-mcp runs doctor, update and help when named, and poki mcp otherwise', { timeout: 30000 }, async t => {
+  const layout = await packageLayout(t, required);
+  const viaAlias = layout.doctor('poki-mcp');
+  assert.equal(viaAlias.code, 0, viaAlias.stderr);
+  assert.equal(viaAlias.report.installation, 'package');
+  const alias = args => spawnSync(process.execPath, [join(layout.installed, 'bin/poki-mcp'), ...args], { encoding: 'utf8', input: '', env: { PATH: layout.bin, HOME: layout.state } });
+  for (const args of [['--help'], ['-h'], ['help']]) {
+    const result = alias(args);
+    assert.equal(result.status, 0, args.join(' '));
+    assert.match(result.stdout, /^Usage: poki <command>/);
+  }
+  const update = alias(['update']);
+  assert.equal(update.status, 0, update.stderr);
+  assert.match(update.stdout, /pkg\.pr\.new\/ImSingee\/poki-mcp@master/);
+  // Anything else is an argument of poki mcp: an unknown flag is its usage error.
+  const flag = alias(['--port', '1']);
+  assert.equal(flag.status, 2);
+  assert.match(flag.stderr, /Unknown option '--port'/);
+  for (const args of [['--state-dir', layout.state], ['mcp', '--state-dir', layout.state], []]) {
+    const client = new Client({ name: 'alias-client', version: '1' });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(layout.installed, 'bin/poki-mcp'), ...args], env: { PATH: layout.bin, HOME: layout.state, POKI_MCP_STATE_DIR: layout.state, POKI_NO_UPDATE_CHECK: '1' } }));
+    try {
+      assert.equal(client.getServerVersion()?.name, 'poki-mcp', args.join(' '));
+      assert.ok((await client.listTools()).tools.length > 0);
+    } finally { await client.close(); }
+  }
 });

@@ -26,15 +26,18 @@ function run(command, args) {
   if (result.error || result.status !== 0) throw new Error(`${command} failed. Resolve the error above and run poki update again. The service was not restarted.`);
 }
 
+// No release is on the npm registry: the bare package name there is not this project's, so every
+// command names the pkg.pr.new build of master.
+const master = 'https://pkg.pr.new/ImSingee/poki-mcp@master';
+
 function packageInstructions() {
   const { name, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   return [
-    `Poki MCP ${version} is installed as the npm package ${name}. Update it with the package manager that installed it:`,
-    `  pnpm add ${name}@latest        (a global install: pnpm add -g ${name}@latest)`,
-    `  npm install ${name}@latest     (a global install: npm install -g ${name}@latest)`,
-    `An MCP client that starts npx -y ${name} mcp gets the newest release when its command names ${name}@latest.`,
-    'A preview build of a pull request or of master is installed from its pkg.pr.new URL, for example:',
-    '  npm install https://pkg.pr.new/ImSingee/poki-mcp@<pull request number, short commit or master>',
+    `Poki MCP ${version} is installed from the ${name} package. No release is published on the npm registry yet, so update it by installing the newest build of master again from its pkg.pr.new URL, with the package manager that installed it:`,
+    `  npm install -g ${master}      (in a project: npm install ${master})`,
+    `  pnpm add -g ${master}         (in a project: pnpm add ${master})`,
+    `An MCP client that starts npx -y ${master} mcp may keep a copy npx cached; remove ~/.npm/_npx to fetch the newest build.`,
+    'A pull request\'s or a commit\'s preview build installs the same way from https://pkg.pr.new/ImSingee/poki-mcp@<pull request number or short commit>.',
     'The service an MCP client started is replaced on its next call once it is idle; keep the same state directory. Run poki doctor afterwards to check this host. This installation was not changed.',
   ].join('\n');
 }

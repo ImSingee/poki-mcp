@@ -39,7 +39,8 @@ Not supported on Linux:
   `poki doctor` checks these and the optional components below, and
   names the features each one affects
 - Only to build from source (`./bin/setup`, `./bin/build-native`): the
-  Rust toolchain and git. The npm package (`pnpm add -g poki-mcp`, see
+  Rust toolchain and git. The package (`npm install -g https://pkg.pr.new/ImSingee/poki-mcp@master`;
+  no npm registry release exists yet, see
   [Install the package](docs/install.md#install-the-package)) ships the
   native helpers prebuilt for linux-x64 and linux-arm64 and needs neither.
   Python is not needed: the USB inventory is `poki-native --list-usb`
