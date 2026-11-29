@@ -13,9 +13,8 @@ The added or modified tests in this PR are:
 | `Remote screen capture survives observation cancellation and daemon restart after new connections are refused` in `test/remote.test.mjs` | A later capture still works after an observation deadline and a daemon restart | Killing the persistent helper on observation cancellation or losing it on daemon restart | Yes: before the cancellation fix, the next screenshot failed with `Remote helper stopped before becoming ready.` |
 | `stdio reaches the authenticated local MCP service and rejects an absent device` in `test/protocol.test.mjs` | Default discovery stays limited while full HTTP discovery exposes the maintenance tools | Keeping the old full-catalog size after adding the two tools | Yes: full discovery returns 56 instead of 58 |
 | `an all-profile HTTP service still lets each stdio client choose its own list` in `test/protocol.test.mjs` | Per-client default/full catalog selection survives the HTTP bridge | Applying the default filter to the full client | Yes: the full catalog lacks the two added tools |
-| `Poki Agent opens its own MCP with the complete catalog even when the parent uses the default profile` in `test/protocol.test.mjs` | The independent Agent receives the full catalog | Losing the full profile when launching its own MCP client | Yes: the full catalog lacks the two added tools |
 
-The protocol cases already existed; this PR updates their expected full-catalog size. The pasteboard, app-directory, and batch-input cases were reused without modification.
+The protocol cases already existed; this PR updates their expected full-catalog size. The third tool-discovery case covered the standalone Poki Agent's own MCP client, which has since been removed from this repository together with its test. The pasteboard, app-directory, and batch-input cases were reused without modification.
 
 ## Real-device evidence
 

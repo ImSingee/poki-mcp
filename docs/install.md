@@ -35,7 +35,7 @@ cd poki-mcp
 
 - Fetches `jkcoxson/idevice` at commit `89702099f4d7552f704f93b4526756abda319ceb` into `.deps/idevice` and verifies its revision and clean working tree (stopping without modifying `.deps/idevice` if mismatched or dirty).
 - Installs locked npm dependencies.
-- Builds the Rust physical-device bridge, optional unlock helper, Swift OCR helper, and Objective-C simulator bridge. (If you modify native code later, rebuild with `npm run build:native`.)
+- Builds the Rust physical-device bridge, Swift OCR helper, and Objective-C simulator bridge. (If you modify native code later, rebuild with `npm run build:native`.)
 
 Setup does **not** install Xcode, developer disk images, device profiles, or signing identities.
 
@@ -48,7 +48,7 @@ You do not need to start the daemon yourself. The stdio server that every client
 - The daemon exits after it has been idle for `POKI_DAEMON_IDLE_EXIT_MS` (default 10 minutes): no session, no lease, no call in progress, and no background recording or simulated location.
 - If the daemon is gone, the next call starts a new one. A call that never reached the daemon (a refused connection, or a token the daemon rejects) is sent once more. A connection lost during a call is reported and not sent again, because the device may already have acted.
 - After an update, the next call stops an idle automatic daemon that runs the old code and starts a new one. That holds for a new stdio process and for one that stayed connected: the old daemon refuses the call before it touches a device, and the stdio process replaces it and sends the call again. If the old daemon is still busy (leases, calls in progress, background work), the call fails with an error that names that work; retry when it ends, or stop the pid it names. A daemon from before 0.2.0 counts as a `npm start` service (see below).
-- The daemon takes its settings from the client that started it, but only those: the `POKI_` settings it reads, `PATH`, `HOME`, locale, display, Xcode, certificate and proxy variables (see [configuration](configuration.md#environment-of-a-daemon-a-client-starts)). It never takes that client's secrets, such as `POKI_IPHONE_PASSCODE`, model API keys or `POKI_MCP_TOKEN`. Set daemon settings, such as `POKI_MCP_APPROVAL_MODE` or `POKI_MCP_STATE_DIR`, in the MCP `env` of every client of the state directory: whichever client starts the daemon decides them for all.
+- The daemon takes its settings from the client that started it, but only those: the `POKI_` settings it reads, `PATH`, `HOME`, locale, display, Xcode, certificate and proxy variables (see [configuration](configuration.md#environment-of-a-daemon-a-client-starts)). It never takes that client's secrets, such as model API keys or `POKI_MCP_TOKEN`. Set daemon settings, such as `POKI_MCP_APPROVAL_MODE` or `POKI_MCP_STATE_DIR`, in the MCP `env` of every client of the state directory: whichever client starts the daemon decides them for all.
 
 ### Run a long-lived service (optional)
 
@@ -103,7 +103,7 @@ Paste this prompt into your agent:
 Install https://github.com/ImSingee/poki-mcp following its root AGENTS.md, including the MCP skill, and stop whenever you need me to act.
 ```
 
-[AGENTS.md](../AGENTS.md) covers prerequisites, source setup, registration in your own client, skill installation, iPhone pairing, Poki Agent, optional iMessage, and verification. It names each user-only stop, including Xcode setup, Trust This Computer, Developer Mode, UI Automation, and model login.
+[AGENTS.md](../AGENTS.md) covers prerequisites, source setup, registration in your own client, skill installation, iPhone pairing, and verification. It names each user-only stop, including Xcode setup, Trust This Computer, Developer Mode, and UI Automation.
 
 The default MCP `tools/list` exposes the tools for phone tasks. `poki_mcp_status.total_tools` reports the size of the complete catalog. Set `POKI_MCP_TOOLS=all` in the client's environment and reconnect to discover the complete catalog. Read and report the actual values. Neither count proves that the phone is ready.
 

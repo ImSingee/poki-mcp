@@ -107,12 +107,6 @@ Every device tool needs `device`, an id from `list_devices`. Version
 > these tools to require approval in its connector settings. See
 > [approval](docs/tools.md#approval--clipboard-behavior).
 
-**Poki Agent.** The standalone terminal agent works on Linux the same
-way (`npm ci --prefix agent`, then `poki login`); see
-[Run Poki Agent](agent/README.md). The iMessage channel is the one
-exception: it needs a BlueBubbles server, which itself requires a Mac.
-Telegram works.
-
 **Wireless.** Remote use over Tailscale or the LAN (RemotePairing) is
 built into the bridge and is platform-independent. On iOS 27+ the first
 pairing can be created wirelessly with
@@ -164,7 +158,6 @@ pymobiledevice3 11.50. Device: iPhone18,4 running iOS 27.0.1 over USB.
 | --- | --- |
 | Linux port notes (scope, differences from upstream) | [LINUX.md](LINUX.md) |
 | Installation and troubleshooting | [Install guide](docs/install.md) |
-| Poki Agent and channels | [Run Poki Agent](agent/README.md) |
 | MCP tool reference | [Tool behavior](docs/tools.md) |
 | Environment variables and sessions | [Configuration](docs/configuration.md) |
 | USB pairing, Developer Mode, and Wi-Fi | [Physical iPhone setup](docs/physical-iphone.md) |
@@ -204,6 +197,5 @@ dependencies retain their respective licenses; see
 ## Acknowledgments
 
 <p align="center">
-  <img src="docs/images/acknowledgments.png" width="860" alt="Built on open source: pi, idevice, idb, BlueBubbles, Hermes Agent, MCP SDK, sharp, and FFmpeg"><br>
-  <sub>Open source acknowledgments: <a href="https://github.com/earendil-works/pi">pi</a> | <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/BlueBubblesApp/bluebubbles-server">BlueBubbles</a> | <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
+  <sub>Open source acknowledgments: <a href="https://github.com/jkcoxson/idevice">idevice</a> | <a href="https://github.com/facebook/idb">idb</a> | <a href="https://github.com/modelcontextprotocol/typescript-sdk">MCP SDK</a> | <a href="https://github.com/lovell/sharp">sharp</a> | <a href="https://github.com/FFmpeg/FFmpeg">FFmpeg</a></sub>
 </p>

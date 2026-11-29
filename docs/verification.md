@@ -55,8 +55,7 @@ For deeper architecture notes, see the [physical-device bridge documentation](..
 ## Disclaimers
 
 - Speed scales with the model and service tier you choose. Actual time depends on the model service, your Mac, and the phone's state.
-- Saved routes require the page to stay the same. When it changes, Poki falls back to the model.
 - Screen contents are sent to your configured model service.
 - Poki does not confirm actions on the device. It operates a real device as instructed, and you are responsible for any messages sent or payments made.
 - Provided as is under the AGPL-3.0-only license, without warranty.
-- Poki is not affiliated with Apple. iPhone and iMessage are trademarks of Apple.
+- Poki is not affiliated with Apple. iPhone is a trademark of Apple.

@@ -2,8 +2,7 @@ import test from 'node:test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -167,30 +166,6 @@ test('an all-profile HTTP service still lets each stdio client choose its own li
   assert.equal((await defaultClient.listTools()).tools.length, 44);
   assert.deepEqual(await httpClient.listTools(), full);
   assert.equal(value(await defaultClient.callTool({ name: 'wait', arguments: { device: 'fixture-phone', seconds: 0 } })).waited, 0);
-});
-
-test('Poki Agent opens its own MCP with the complete catalog even when the parent uses the default profile', { timeout: 20000 }, async t => {
-  const f = await fixture(t);
-  const entry = new URL('../agent/poki-client.mjs', import.meta.url).href;
-  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
-    import { PokiClient } from ${JSON.stringify(entry)};
-    const client = new PokiClient();
-    try {
-      const tools = await client.open('agent-profile-contract');
-      const result = await client.call('wait', { device: 'fixture-phone', seconds: 0 });
-      console.log(JSON.stringify({ tools, result }));
-    } finally { await client.close(); }
-  `], { env: f.env });
-  const { tools, result } = JSON.parse(stdout);
-  // Every tool but the ones only a view calls: pairing_cancel and the screen_* tools.
-  assert.equal(tools.length, 67);
-  assert.ok(!tools.some(tool => tool.name === 'pairing_cancel' || tool.name.startsWith('screen_')));
-  assert.ok(tools.some(tool => tool.name === 'show_screen'));
-  for (const name of ['list_apps', 'observe_device', 'hide_keyboard', 'acquire_device', 'reconnect_device', 'disconnect_device']) {
-    assert.ok(tools.some(tool => tool.name === name), name);
-  }
-  assert.equal(value(result).waited, 0);
-  t.diagnostic(`PokiClient.open -> src/stdio.mjs -> local HTTP daemon: ${tools.length} tools; hidden wait executed`);
 });
 
 test('screenshot coordinates preserve HID corners and reject out-of-frame input', () => {

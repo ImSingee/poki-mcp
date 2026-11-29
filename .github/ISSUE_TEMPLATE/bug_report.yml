@@ -20,15 +20,6 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: component
-    attributes:
-      label: Component
-      options:
-        - Poki MCP
-        - Poki Agent
-    validations:
-      required: true
-  - type: dropdown
     id: device
     attributes:
       label: Device
