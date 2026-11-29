@@ -21,8 +21,9 @@ async function viewHost(t) {
   const ready = JSON.parse(line);
   t.after(async () => { child.kill('SIGTERM'); await once(child, 'exit'); });
   const call = async (name, args) => (await fetch(`${ready.url}call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, arguments: args }) })).json();
+  const stub = async name => (await fetch(`${ready.url}stub/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
   const commands = async () => (await readFile(join(ready.root, 'commands.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
-  return { ...ready, call, commands };
+  return { ...ready, call, commands, stub };
 }
 const until = async (predicate, ms = 15000) => {
   const deadline = Date.now() + ms;
@@ -55,6 +56,26 @@ test('show_screen, a stream, a tap and its end reach the phone through the daemo
   await host.call('screen_close', { stream: opened.stream });
   // The last stream of the phone ended: the helper's subscription closes, releasing camera and microphone.
   await until(async () => (await host.commands()).some(c => c.remote === 'media_unsubscribed'));
+});
+
+test('the phone\'s media session going down behind an open subscription reaches screen_read as source_error, until frames come again', { timeout: 60000 }, async t => {
+  const host = await viewHost(t);
+  await host.call('show_screen', { device: 'lab-iphone' });
+  const opened = (await host.call('screen_open', { device: 'lab-iphone', codecs: ['hevc'] })).structuredContent;
+  let ack;
+  const read = async () => { const reply = (await host.call('screen_read', { stream: opened.stream, ack, wait_ms: 300 })).structuredContent; if (reply.frames.length) ack = reply.frames.at(-1).seq; return reply; };
+  await until(async () => (await read()).frames.length);
+  // The helper's subscription asked for status records.
+  assert.ok((await host.commands()).some(c => c.remote === 'media_subscribe' && c.request.status === true));
+  assert.equal((await host.stub('stream-down')).value, true);
+  const down = await until(async () => (await read()).source_error, 10000);
+  assert.match(down, /screen video stopped\. Remote pairing is unreachable/);
+  // The same subscription: the daemon did not subscribe again.
+  assert.equal((await host.commands()).filter(c => c.remote === 'media_subscribe').length, 1);
+  assert.equal((await host.stub('stream-down')).value, false);
+  const back = await until(async () => { const reply = await read(); return !reply.source_error && reply.frames.length && reply; }, 10000);
+  assert.ok(back.frames.some(frame => frame.key));
+  assert.equal((await host.commands()).filter(c => c.remote === 'media_subscribe').length, 1);
 });
 
 test("a confirmed takeover through the daemon stops the agent's batch and keeps the agent off the phone", { timeout: 60000 }, async t => {

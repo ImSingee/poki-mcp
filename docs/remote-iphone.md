@@ -100,7 +100,12 @@ for IPv6 link-local addresses, and the error macOS returned for it:
 
 The remote helper outlives the daemon, and macOS keeps attributing it to the app
 that started it. To move Poki to a different app, call `disconnect_device` first,
-then restart the daemon from that app.
+then restart the daemon from that app. After the app that started the daemon
+quits, a daemon and helper still running have been seen to get `No route to host`
+for an iPhone that `ping` and `nc` from a new Terminal reach. On macOS the error
+for `No route to host` then adds that the Poki service may have lost Local
+Network access, with the helper's pid, and `list_devices` names the daemon's
+pid: stop both, and the next call starts them again from the current app.
 
 ### Shared transport behavior
 

@@ -664,7 +664,15 @@ function refuseWhilePreparing(id) {
   if (job?.state === 'mounting_ddi') throw new Error(`${id} is getting its developer disk image from pairing job ${job.id}, which can take a few minutes. Call pairing_status with that job until it is ready, then retry.`);
 }
 const orderWaitMs = 500;
-const blockedAction = device => device.remote ? 'Keep the iPhone unlocked and check its configured address. For Bonjour, keep both devices on the same LAN; for Tailscale, keep both connected and return the iPhone to Wi-Fi to establish a new session.' : 'Keep the device connected and unlocked, trust this Mac, and enable Developer Mode / UI Automation.';
+// error: why the device could not be described. On macOS, a RemotePairing helper that got "No route
+// to host" says the Poki service may have lost Local Network access (native/bridge/src/remote.rs):
+// macOS grants it to the app that started the service, and the service outlives that app.
+export const blockedAction = (device, error = '', platform = process.platform, daemon = process.pid) => {
+  if (!device.remote) return 'Keep the device connected and unlocked, trust this Mac, and enable Developer Mode / UI Automation.';
+  const usual = 'Keep the iPhone unlocked and check its configured address. For Bonjour, keep both devices on the same LAN; for Tailscale, keep both connected and return the iPhone to Wi-Fi to establish a new session.';
+  if (platform === 'darwin' && /lost macOS Local Network access/.test(error)) return `If other programs on this Mac reach the iPhone, the Poki service may have lost macOS Local Network access after the app that started it quit. Stop the Poki daemon (pid ${daemon}) and the RemotePairing helper the error names; both start again on the next call. ${usual}`;
+  return usual;
+};
 
 // One MCP session: who owns leases, background work (recordings, simulated locations) and accepted
 // calls, and the per-device state it keeps (one DeviceContext per device it used). Every tool call
@@ -799,7 +807,7 @@ export class Session {
         this.physicalNames.set(device.id, values[0]);
         return { ...device, name: values[0], model: values[1], osVersion: values[2], ...occupancy, readiness: 'paired device discovered; developer-service availability is checked when used' };
       } catch (error) {
-        return { ...device, remote: undefined, blocked: error.message, action: blockedAction(device) };
+        return { ...device, remote: undefined, blocked: error.message, action: blockedAction(device, error.message) };
       }
     }));
     // Whether enter_passcode can unlock it: a passcode the person saved in the screen panel.

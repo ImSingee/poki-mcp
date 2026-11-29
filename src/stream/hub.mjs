@@ -33,11 +33,17 @@ export const jpegFps = (env = process.env) => { const value = Number(env.POKI_SC
 export const idleMinutes = (env = process.env) => { const value = Number(env.POKI_SCREEN_IDLE_MINUTES ?? 20); return Number.isFinite(value) && value >= 0 ? value : 20; };
 // How long a WebRTC peer stays open after the view was told its stream ended, for that message to arrive.
 const RTC_ENDED_CLOSE_MS = 250;
+// How long the phone's media session may be down before viewers are told the picture is not live:
+// a deliberate restart that is back within this long shows no notice.
+export const SOURCE_DOWN_GRACE_MS = 1000;
 
 class ScreenHub {
   viewers = new Set(); tracks = new Map(); transcoders = new Map(); failed = new Map();
   subscription; starting; stopped = false; lastKeyframe = -Infinity; retry = 0; retryTimer; keyframeAsks = 0; keyframeAnswer;
   localSeq = 0; nativeBase; error;
+  // down: why the phone's media session is down while the subscription stays open (the helper
+  // reopens it), once that has lasted SOURCE_DOWN_GRACE_MS; downTimer counts that grace.
+  down; downTimer;
   constructor(target, deps) {
     this.target = target; this.deps = deps;
     this.tracks.set('hevc', new Track('hevc'));
@@ -77,14 +83,40 @@ class ScreenHub {
     // before subscribing: the first frames can arrive in the same chunk as the reply, before
     // subscribe() resolves.
     this.nativeBase = undefined;
-    const subscription = await this.deps.subscribe(this.target, frame => this.receive(frame), { signal });
+    let subscription;
+    subscription = await this.deps.subscribe(this.target, frame => this.receive(frame), { signal, onStatus: status => { if (!subscription || this.subscription === subscription) this.mediaStatus(status); } });
     if (this.stopped) { subscription.close(); return; }
     const recovered = this.error !== undefined;
     this.subscription = subscription; this.retry = 0; this.error = undefined;
     this.reply = subscription.reply;
     if (recovered) this.sourceChanged();
-    subscription.closed.then(() => { if (this.subscription === subscription) { this.subscription = undefined; this.error ??= 'The iPhone\'s screen stream stopped; reconnecting.'; this.sourceChanged(); this.reconnect(); } });
+    subscription.closed.then(() => { if (this.subscription === subscription) { this.subscription = undefined; this.clearDown(); this.error ??= 'The iPhone\'s screen stream stopped; reconnecting.'; this.sourceChanged(); this.reconnect(); } });
   }
+
+  // The helper's status records: its media session went down (it reopens it while the subscription
+  // stays open) or frames flow again. A drop is told to viewers once it has lasted the grace; a
+  // still screen sends no status, so it never shows as down.
+  mediaStatus({ media, error }) {
+    if (this.stopped) return;
+    if (media === 'live') { this.mediaLive(); return; }
+    if (media !== 'down') return;
+    const message = error || 'The iPhone\'s screen video stopped.';
+    if (this.down !== undefined) { if (this.down !== message) { this.down = message; this.sourceChanged(); } return; }
+    this.pendingDown = message;
+    if (this.downTimer) return;
+    this.downTimer = setTimeout(() => { this.downTimer = undefined; if (this.stopped || this.pendingDown === undefined) return; this.down = this.pendingDown; this.pendingDown = undefined; this.sourceChanged(); }, this.deps.downGraceMs ?? SOURCE_DOWN_GRACE_MS);
+    this.downTimer.unref?.();
+  }
+  mediaLive() {
+    const told = this.down !== undefined;
+    this.clearDown();
+    if (told) this.sourceChanged();
+  }
+  clearDown() { clearTimeout(this.downTimer); this.downTimer = undefined; this.down = undefined; this.pendingDown = undefined; }
+
+  // Why the picture viewers see is not live: the subscription dropped, or the phone's media
+  // session is down behind it. Undefined while it is live.
+  sourceError() { return this.subscription ? this.down : this.error; }
 
   // The phone's stream dropped (Wi-Fi lost, the helper died): subscribe again with backoff while
   // anyone watches. Not while the device is unavailable (unpaired or being paired again): a new
@@ -103,11 +135,14 @@ class ScreenHub {
   // Viewers on WebRTC are told when the phone's stream drops and comes back (screen_read replies
   // carry source_error).
   sourceChanged() {
-    const error = this.subscription ? null : this.error ?? null;
+    const error = this.sourceError() ?? null;
     for (const viewer of this.viewers) viewer.rtc?.notify?.({ type: 'source', error });
   }
 
   receive(native) {
+    // A frame is not a sign of recovery: the helper writes a status record ahead of frames still
+    // queued for this subscriber, so frames from before the drop can follow its down record. Only
+    // the live record, sent just before the new session's first frame, clears it.
     // Local numbers keep increasing across subscriptions; a gap stays a gap.
     if (this.nativeBase === undefined) this.nativeBase = this.localSeq + 1 - native.seq + (this.localSeq ? 1 : 0);
     const seq = this.nativeBase + native.seq;
@@ -273,7 +308,7 @@ class ScreenHub {
   }
 
   stop() {
-    this.stopped = true; clearTimeout(this.retryTimer); clearTimeout(this.chainKeyframeTimer); clearTimeout(this.keyframeAnswer);
+    this.stopped = true; clearTimeout(this.retryTimer); clearTimeout(this.chainKeyframeTimer); clearTimeout(this.keyframeAnswer); this.clearDown();
     this.startup?.controller.abort(new DOMException('The screen stream ended', 'AbortError'));
     this.subscription?.close(); this.subscription = undefined;
     for (const transcoder of this.transcoders.values()) transcoder.close();
@@ -335,7 +370,7 @@ class Viewer {
       const taken = spacing > 0 ? { frames: [] } : this.take({ credit, ...limits });
       if (taken.frames.length && this.codec === 'jpeg' && jpegFps()) this.jpegNextAt = now() + 1000 / jpegFps();
       if (taken.frames.length || now() >= deadline || signal?.aborted) {
-        return { ...this.describe(), after, ...(taken.discontinuity ? { discontinuity: true } : {}), ...(this.hub.error && !this.hub.subscription ? { source_error: this.hub.error } : {}), flow: this.flow.snapshot(now()),
+        return { ...this.describe(), after, ...(taken.discontinuity ? { discontinuity: true } : {}), ...(this.hub.sourceError() ? { source_error: this.hub.sourceError() } : {}), flow: this.flow.snapshot(now()),
           frames: taken.frames.map(frame => ({ seq: frame.seq, key: frame.key, pts_us: frame.pts_us, ...(frame.config ? { config: frame.config.toString('base64') } : {}), data: frame.data.toString('base64') })) };
       }
       await track.wait(deadline - now(), signal);

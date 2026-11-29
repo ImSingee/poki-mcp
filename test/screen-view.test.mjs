@@ -63,6 +63,8 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
   const native = fakeNative();
   // sourceFailing: the phone cannot be reached (Wi-Fi lost), so subscribing again fails.
   let sourceFailing = false;
+  // framesPaused: the phone sends nothing, as a still screen or a media session that is down.
+  let framesPaused = false;
   const screens = new Screens({ subscribe: (...args) => sourceFailing ? Promise.reject(new Error('Wi-Fi lost')) : native.subscribe(...args), keyframe: native.keyframe });
   const session = { coordinator: new Coordination(), label: 'view session' };
   const calls = [], inputs = [];
@@ -71,7 +73,7 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
   const frames = sampleFrames();
   const feeder = setInterval(() => {
     const subscription = native.subscriptions.at(-1);
-    if (!subscription?.open || noFrames) return;
+    if (!subscription?.open || noFrames || framesPaused) return;
     // firstPhoneOnly: a phone chosen later sends nothing yet, as one still starting its stream.
     if (firstPhoneOnly && native.subscriptions.length > 1) return;
     // onlyFirstKey: one key frame, then deltas only, as a still screen after its first picture.
@@ -115,7 +117,7 @@ function backend({ rtcConfig, rtcConfigDelayMs = 0, noFrames = false, busy = fal
       return JSON.parse(JSON.stringify(result));
     } finally { inFlight--; }
   };
-  return { handle, calls, inputs, native, screens, session, delivered, setSourceFailing: value => { sourceFailing = value; }, count: name => calls.filter(c => c.name === name).length, get maxInFlight() { return maxInFlight; }, stop: () => { clearInterval(feeder); screens.closeAll(); } };
+  return { handle, calls, inputs, native, screens, session, delivered, setSourceFailing: value => { sourceFailing = value; }, pauseFrames: value => { framesPaused = value; }, count: name => calls.filter(c => c.name === name).length, get maxInFlight() { return maxInFlight; }, stop: () => { clearInterval(feeder); screens.closeAll(); } };
 }
 
 let shared, server;
@@ -569,6 +571,51 @@ test('when the phone\'s stream drops, the panel says the picture is not live unt
   await until(async () => (await h.view.locator('#notice').textContent()).includes('not live'), 10000);
   h.poki.setSourceFailing(false);
   await until(async () => !(await h.view.locator('#notice').isVisible()), 15000);
+});
+
+test('over WebRTC, the phone\'s media dropping behind an open stream shows the notice until frames come again, and a still screen does not', { skip, timeout: 90000 }, async t => {
+  if (!(await ffmpegAvailable())) return t.skip('ffmpeg is not installed, so no JPEG to stream');
+  const h = await open(t, { settings: { rtc: true, codecs: ['jpeg'], rtcTimeoutMs: 30000 } });
+  await h.mount(showResult);
+  await until(async () => (await h.screen()).transport === 'webrtc', 40000);
+  await until(() => painted(h.frame()));
+  const notice = h.view.locator('#notice');
+  // A still screen: nothing comes for several seconds, and the picture is still live.
+  h.poki.pauseFrames(true);
+  await delay(4000);
+  assert.equal(await notice.isVisible(), false, 'a still screen was shown as not live');
+  // The helper's media session goes down (Wi-Fi off) while its subscription stays open.
+  const subscription = h.poki.native.subscriptions.at(-1);
+  const dropped = Date.now();
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped.' });
+  await until(async () => (await notice.textContent()).includes('not live'), 5000);
+  assert.ok(Date.now() - dropped < 5000);
+  assert.match(await notice.textContent(), /Reconnecting to the iPhone… The picture is not live\. \(The iPhone's screen video stopped\.\)/);
+  // A failed reopen's reason replaces it.
+  subscription.status({ media: 'down', error: 'The iPhone\'s screen video stopped. Remote pairing is unreachable.' });
+  await until(async () => (await notice.textContent()).includes('unreachable'), 5000);
+  // The phone is back: the helper says the new session is live and sends its frames; the notice
+  // clears, on the same stream and peer.
+  subscription.status({ media: 'live' });
+  h.poki.pauseFrames(false);
+  await until(async () => !(await notice.isVisible()), 5000);
+  const screen = await h.screen();
+  assert.equal(screen.transport, 'webrtc');
+  assert.equal(h.poki.count('screen_open'), 1);
+});
+
+test('a gesture over WebRTC that gets no answer says the iPhone did not answer and may not have got it', { skip, timeout: 90000 }, async t => {
+  if (!(await ffmpegAvailable())) return t.skip('ffmpeg is not installed, so no JPEG to stream');
+  const h = await open(t, { settings: { rtc: true, codecs: ['jpeg'], rtcTimeoutMs: 30000, inputReplyMs: 1000 }, backendOptions: { inputDelayMs: 4000 } });
+  await h.mount(showResult);
+  await until(async () => (await h.screen()).transport === 'webrtc', 40000);
+  await until(() => painted(h.frame()));
+  const box = await h.view.locator('#screen').boundingBox();
+  await h.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => (await h.view.locator('#notice').textContent()).includes('did not answer'), 5000);
+  const text = await h.view.locator('#notice').textContent();
+  assert.equal(text, 'The iPhone did not answer within 1 second. It may be offline or reconnecting, so this gesture may not have reached it.');
+  assert.doesNotMatch(text, /No reply/);
 });
 
 test('a gesture held while another iPhone replaces the picture is not sent to it', { skip, timeout: 60000 }, async t => {

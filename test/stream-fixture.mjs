@@ -28,17 +28,18 @@ export function sampleFrames(codec = 'hevc') {
   });
 }
 
-// A native subscription the test drives: send() delivers a frame, end() closes it as the helper
-// would. Each subscribe() records itself in `subscriptions`.
+// A native subscription the test drives: send() delivers a frame, status() a status record
+// ({ media: 'down', error } or { media: 'live' }), end() closes it as the helper would. Each
+// subscribe() records itself in `subscriptions`.
 export function fakeNative({ reply = { subscribed: true, codec: 'hevc', width: 180, height: 390 }, fail } = {}) {
   const subscriptions = [], keyframes = [];
   return {
     subscriptions, keyframes,
-    subscribe: async (target, onFrame) => {
+    subscribe: async (target, onFrame, { onStatus } = {}) => {
       if (fail) throw Object.assign(new Error(fail), { reason: 'display_service_missing' });
       let end;
       const closed = new Promise(resolve => { end = resolve; });
-      const subscription = { target, open: true, send: frame => subscription.open && onFrame(frame), end: () => { subscription.open = false; end(); } };
+      const subscription = { target, open: true, send: frame => subscription.open && onFrame(frame), status: status => subscription.open && onStatus?.(status), end: () => { subscription.open = false; end(); } };
       subscriptions.push(subscription);
       return { reply, closed, close: () => subscription.end() };
     },
