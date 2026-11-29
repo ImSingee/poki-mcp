@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { version } from './build-info.mjs';
 import { ensureDaemon, runningDaemon, olderRelease, sameDaemon } from './daemon-launch.mjs';
 import { configuredApproval, stricterApproval } from './approval.mjs';
+import { formElicitation } from './elicitation.mjs';
 
 let endpoint;
 const session = process.env.POKI_MCP_SESSION ?? randomUUID();
@@ -56,7 +57,8 @@ const unavailable = () => Object.assign(new Error(autostart
 // --approval-mode). The daemon applies it to this session unless the service has a mode of its own
 // (an npm start service with POKI_MCP_APPROVAL_MODE); when that one is weaker, calls are refused
 // rather than run under it.
-const requestedMode = (() => { try { return configuredApproval(); } catch { return undefined; } })();
+let modeError;
+const requestedMode = (() => { try { return configuredApproval(); } catch (error) { modeError = `${error.message} Fix it in this client's MCP configuration; no tool runs until then.`; return undefined; } })();
 let modeConflict;
 const sessionTools = new Set(['poki_mcp_status', 'list_devices']);
 const conflictText = conflict => `This client asks for approval mode ${conflict.requested} (POKI_MCP_APPROVAL_MODE), but the running Poki MCP service (pid ${conflict.pid}) uses ${conflict.running}, set by its own POKI_MCP_APPROVAL_MODE.`;
@@ -137,18 +139,28 @@ function watchStream(response, call) {
   const lost = lostCalls.get(call.params?._meta?.['poki/request_id']);
   if (!lost || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response;
   const reader = response.body.getReader(), decoder = new TextDecoder();
+  // The questions asked on this stream, by id: the ones this call is waiting on.
   let buffered = '', answered = false;
+  const asked = new Set();
   const look = text => {
     buffered += text;
     const events = buffered.split(/\r?\n\r?\n/);
     buffered = events.pop();
     for (const event of events) {
       const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
-      try { const message = JSON.parse(data); if (message?.id === call.id && ('result' in message || 'error' in message)) answered = true; } catch {}
+      try {
+        const message = JSON.parse(data);
+        if (message?.id === call.id && ('result' in message || 'error' in message)) answered = true;
+        if (message?.method === 'elicitation/create' && message.id !== undefined) asked.add(message.id);
+      } catch {}
     }
   };
-  // The daemon is gone, and with it every question it asked: those are withdrawn from the client too.
-  const gone = () => { if (answered) return; lost.abort(lostMessage); for (const relay of relays) relay.abort(lostMessage); };
+  // The call's questions go with it: they are withdrawn from the client too.
+  const gone = () => {
+    if (answered) return;
+    lost.abort(lostMessage);
+    for (const id of asked) relays.get(id)?.abort(lostMessage);
+  };
   const body = new ReadableStream({
     async pull(controller) {
       let chunk;
@@ -181,15 +193,16 @@ heartbeat.unref();
 // The daemon asks the person through this shim's client, which passes each question on to the real
 // client and its answer back. The shim's client declares elicitation only when the real client did,
 // so it connects after the real client's initialize.
-const relayTimeoutMs = 3700000, relays = new Set();
+// relays: the questions being relayed, by the daemon's id for each.
+const relayTimeoutMs = 3700000, relays = new Map();
 const connectClient = start => (async () => {
   const elicits = realElicitation() === true;
   const client = new Client({ name: 'poki-mcp-bridge', version }, elicits ? { capabilities: { elicitation: { form: {} } } } : {});
   if (elicits) client.setRequestHandler('elicitation/create', async (request, ctx) => {
     const relay = new AbortController();
-    relays.add(relay);
+    relays.set(ctx.mcpReq.id, relay);
     try { return await server.server.request({ method: 'elicitation/create', params: request.params }, { signal: AbortSignal.any([ctx.mcpReq.signal, relay.signal]), timeout: relayTimeoutMs }); }
-    finally { relays.delete(relay); }
+    finally { relays.delete(ctx.mcpReq.id); }
   });
   await reconnect(start, endpoint);
   await client.connect(new StreamableHTTPClientTransport(endpoint.url, { fetch: (input, init) => request(new URL(input).pathname, init) }));
@@ -205,8 +218,10 @@ async function remoteClient(start) {
 // The name the MCP client introduced itself with, once its initialize reached this shim.
 const clientName = () => { try { return server.server?.getClientVersion?.()?.name; } catch { return undefined; } };
 // Whether the real client declared form elicitation in its initialize; undefined before that.
-const realElicitation = () => { try { const capabilities = server.server?.getClientCapabilities?.(); return capabilities ? Boolean(capabilities.elicitation?.form) : undefined; } catch { return undefined; } };
+const realElicitation = () => { try { const capabilities = server.server?.getClientCapabilities?.(); return capabilities ? formElicitation(capabilities) : undefined; } catch { return undefined; } };
 const server = createServer(async (name, args, extra) => {
+  // An approval mode this client asks for but that is not one: nothing runs under a guessed one.
+  if (modeError) return { isError: true, content: [{ type: 'text', text: modeError }] };
   const id = randomUUID();
   const cancel = () => { if (endpoint) void control('/request/cancel', { 'x-poki-request': id }).catch(() => {}); };
   extra.signal.addEventListener('abort', cancel, { once: true });

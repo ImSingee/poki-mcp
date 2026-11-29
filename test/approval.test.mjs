@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createServer, connect } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { fixture, value } from './fixture.mjs';
 import { configuredApproval, sessionApproval } from '../src/approval.mjs';
 import { Session } from '../src/device.mjs';
@@ -237,6 +239,82 @@ test('a call waiting for an answer fails at once when the service dies, and its 
   assert.ok(performance.now() - started < 5000, 'the call failed at once');
   await until(() => withdrawnCount.count === 1, 'the question to be withdrawn from the client');
   assert.equal(await opens(f), 0);
+});
+
+// A bare elicitation: {} means form elicitation (the spec's rule from before modes), through the shim too.
+test('a stdio client that declares elicitation as {} is asked', { timeout: 60000 }, async t => {
+  const f = await fixture(t, { approvalMode: null });
+  await f.set({ simulatorOnly: true, simulatorBooted: true });
+  const asked = [];
+  const client = new Client({ name: 'bare-elicitation', version: '1' }, { capabilities: { elicitation: {} } });
+  client.setRequestHandler('elicitation/create', async request => { asked.push(request.params); return accept; });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(f.dir, 'src/stdio.mjs')], env: f.env }));
+  t.after(() => client.close());
+  const status = value(await client.callTool({ name: 'poki_mcp_status', arguments: {} }));
+  assert.equal(status.client_elicitation, true);
+  assert.equal(status.approval_mode, 'ask-human');
+  const opened = await client.callTool({ name: 'open_url', arguments: { device: 'fixture-sim', url: 'https://example.com' } });
+  assert.notEqual(opened.isError, true, text(opened));
+  assert.equal(asked.length, 1);
+});
+
+// A typo in the approval mode a client asks for must not fall back to the default.
+test('a client asking for an approval mode that is not one runs no tool', { timeout: 60000 }, async t => {
+  const f = await fixture(t, { approvalMode: null });
+  await f.set({ simulatorOnly: true, simulatorBooted: true });
+  const client = await f.connect(undefined, 'typo', { env: { POKI_MCP_APPROVAL_MODE: 'ASK' } });
+  for (const [name, args] of [['open_url', { url: 'https://example.com' }], ['tap', { x: 5, y: 5 }], ['poki_mcp_status', {}]]) {
+    const result = await client.call(name, args);
+    assert.equal(result.isError, true, name);
+    assert.match(text(result), /POKI_MCP_APPROVAL_MODE=ASK is not one of ask, host or allow.*no tool runs/s, name);
+  }
+  assert.equal(await opens(f), 0);
+});
+
+// One call's stream failing (here its connection is cut by a proxy while the service keeps running)
+// withdraws that call's question only: another call of the same client waiting on its own question
+// still gets its answer and runs.
+test('a call whose stream fails withdraws only its own question', { timeout: 60000 }, async t => {
+  const f = await fixture(t, { approvalMode: null });
+  await f.set({ twoPhones: true, label: 'Ready' });
+  const entryFile = join(f.dir, 'state/mcp.json');
+  const entry = JSON.parse(await readFile(entryFile, 'utf8'));
+  // The proxy remembers, per connection, the text of the requests sent on it.
+  const sockets = new Map();
+  const proxy = createServer(socket => {
+    const upstream = connect(entry.port, '127.0.0.1');
+    sockets.set(socket, '');
+    socket.on('data', chunk => { sockets.set(socket, sockets.get(socket) + chunk.toString('latin1')); upstream.write(chunk); });
+    upstream.on('data', chunk => socket.write(chunk));
+    const end = () => { socket.destroy(); upstream.destroy(); sockets.delete(socket); };
+    socket.on('close', end); upstream.on('close', end); socket.on('error', end); upstream.on('error', end);
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const socket of sockets.keys()) socket.destroy(); proxy.close(); });
+  const port = proxy.address().port;
+  await writeFile(entryFile, JSON.stringify({ ...entry, url: `http://127.0.0.1:${port}/mcp`, port }));
+  const asked = [], withdrawn = [];
+  const client = await f.connect(undefined, 'two-questions', { elicitation: (request, ctx) => new Promise((resolve, reject) => {
+    asked.push({ message: request.params.message, resolve });
+    ctx.mcpReq.signal.addEventListener('abort', () => { withdrawn.push(request.params.message); reject(new Error('withdrawn')); }, { once: true });
+  }) });
+  const first = client.callTool({ name: 'request_human_action', arguments: { device: 'fixture-phone', reason: 'first question' } });
+  await until(() => asked.length === 1, 'the first question');
+  const second = client.callTool({ name: 'request_human_action', arguments: { device: 'fixture-phone-2', reason: 'second question' } });
+  await until(() => asked.length === 2, 'the second question');
+  const carrying = [...sockets].find(([, sent]) => sent.includes('first question'))?.[0];
+  assert.ok(carrying, 'the first call\'s connection');
+  carrying.destroy();
+  const lost = await first;
+  assert.equal(lost.isError, true);
+  assert.match(text(lost), /connection to Poki MCP was lost/);
+  await until(() => withdrawn.length === 1, 'the first question to be withdrawn');
+  assert.match(withdrawn[0], /first question/);
+  asked.find(question => /second question/.test(question.message)).resolve(accept);
+  const done = await second;
+  assert.notEqual(done.isError, true, text(done));
+  assert.equal(value(done).status, 'done');
+  assert.deepEqual(withdrawn.map(message => /first/.test(message)), [true], 'the second question was not withdrawn');
 });
 
 // A client connected straight to the service over HTTP (an npm start service) is asked the same way.
