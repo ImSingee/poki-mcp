@@ -381,18 +381,19 @@ test('a long tool call on a device counts as activity while it runs and until it
 });
 
 
-test('in ask mode a takeover through the MCP route asks on this computer, and a declined dialog takes nothing', async t => {
-  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+// The question goes through the MCP client hosting the panel (the session that called screen_takeover):
+// the approval context a daemon gives that call carries its elicit. No dialog program runs.
+test('in ask mode a takeover asks through the panel\'s MCP client, and a declined question takes nothing', async t => {
+  const { mkdtemp, writeFile, rm, access } = await import('node:fs/promises');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
   const { screens } = await import('../src/stream/hub.mjs');
-  // The dialog: osascript on macOS, zenity on Linux; both answer "cancelled".
+  // Stand-ins for the dialog programs Poki used to run: they leave a mark if anything starts them.
   const bin = await mkdtemp(join(tmpdir(), 'poki-dialog-'));
   t.after(() => rm(bin, { recursive: true, force: true }));
-  await writeFile(join(bin, 'osascript'), '#!/bin/sh\necho cancelled\n', { mode: 0o755 });
-  await writeFile(join(bin, 'zenity'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const saved = { PATH: process.env.PATH, POKI_MCP_APPROVAL_MODE: process.env.POKI_MCP_APPROVAL_MODE, DISPLAY: process.env.DISPLAY };
-  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, POKI_MCP_APPROVAL_MODE: 'ask', DISPLAY: ':0' });
+  for (const tool of ['osascript', 'zenity']) await writeFile(join(bin, tool), `#!/bin/sh\ntouch "${bin}/ran-${tool}"\n`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH };
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}` });
   t.after(() => { for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value; });
   const native = fakeNative();
   const deps = screens.deps;
@@ -403,12 +404,25 @@ test('in ask mode a takeover through the MCP route asks on this computer, and a 
   const phone = { id: 'fixture-phone', kind: 'physical', name: 'Lab iPhone' };
   for (const session of [agent, view]) session.inventory = async () => [phone];
   await coordinator.acquire(agent, phone, 120);
-  const opened = (await (await view.route('screen_open', { device: phone.id, codecs: ['hevc'] })).run()).structuredContent;
-  const busy = (await (await view.route('screen_input', { stream: opened.stream, kind: 'tap', x: 0.5, y: 0.5 })).run()).structuredContent;
-  assert.ok(busy.takeover_token, JSON.stringify(busy));
-  const taken = await (await view.route('screen_takeover', { stream: opened.stream, token: busy.takeover_token })).run();
-  assert.equal(taken.structuredContent?.reason, 'not_approved', JSON.stringify(taken));
+  const asked = [];
+  let answer = { action: 'decline' };
+  const approval = { mode: 'ask', source: 'default', elicitation: true, elicit: async params => { asked.push(params); return answer; } };
+  const call = (name, args) => view.call(name, args, undefined, undefined, undefined, approval);
+  const opened = (await call('screen_open', { device: phone.id, codecs: ['hevc'] })).structuredContent;
+  const refusedTap = async () => (await call('screen_input', { stream: opened.stream, kind: 'tap', x: 0.5, y: 0.5 })).structuredContent.takeover_token;
+  const token = await refusedTap();
+  assert.ok(token);
+  const declined = await call('screen_takeover', { stream: opened.stream, token });
+  assert.equal(declined.structuredContent?.reason, 'not_approved', JSON.stringify(declined));
+  assert.equal(declined.structuredContent?.approval, 'declined', JSON.stringify(declined));
+  assert.match(asked[0].message, /screen_takeover on Lab iPhone \(fixture-phone\)/);
+  assert.deepEqual(asked[0].requestedSchema.required, ['confirm']);
   assert.equal(coordinator.leases.get(phone.id).owner, agent, 'a takeover nobody approved ended the agent\'s lease');
+  answer = { action: 'accept', content: { confirm: true } };
+  const taken = await call('screen_takeover', { stream: opened.stream, token: await refusedTap() });
+  assert.equal(taken.structuredContent?.taken_over, true, JSON.stringify(taken));
+  assert.equal(asked.length, 2);
+  for (const tool of ['osascript', 'zenity']) await assert.rejects(access(join(bin, `ran-${tool}`)), `${tool} ran`);
 });
 
 // The helper socket of a RemotePairing phone, answering disconnect (and nothing else).

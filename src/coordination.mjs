@@ -120,7 +120,8 @@ export class Coordination {
   // Runs one tool call for a session: resolves which devices it acts on (in arrival order for the
   // session, so two calls to one device cannot swap places while their device names are looked up),
   // waits behind the session's earlier calls to those devices, takes the lock, then runs it.
-  call(session, name, args, requestSignal, requestId, order) {
+  // approval: the calling session's approval mode and its way to ask the person (approval.mjs).
+  call(session, name, args, requestSignal, requestId, order, approval) {
     const controller = new AbortController();
     const op = { owner: session, controller, requestId, devices: new Set(), timings: [], accepted: performance.now() };
     this.operations.add(op);
@@ -128,7 +129,7 @@ export class Coordination {
     const queued = performance.now();
     let started = false, abortQueued;
     const cancelledBeforeStart = new Promise((_, reject) => { abortQueued = () => { if (!started) reject(combined.reason); }; combined.addEventListener('abort', abortQueued, { once: true }); });
-    const store = { operation: op, signal: combined, timings: op.timings };
+    const store = { operation: op, signal: combined, timings: op.timings, ...(approval ? { approval } : {}) };
     // Routed after the calls sent before it by the same client (session.inOrder) and after the calls
     // that reached this session before it, and put on its devices' queues before the next one is
     // routed: so two calls to one device cannot swap places while their device names are looked up.

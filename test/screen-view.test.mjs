@@ -251,7 +251,7 @@ test('pointer gestures and keys become screen_input calls with normalized coordi
   assert.deepEqual(at2, [...at2].sort((a, b) => a - b));
 });
 
-test('a busy device offers a takeover, which needs the person to confirm', { skip, timeout: 60000 }, async t => {
+test('a busy device offers a takeover, which starts when the person chooses it', { skip, timeout: 60000 }, async t => {
   const h = await open(t, { settings: { rtc: false, codecs: (await ffmpegAvailable()) ? ['jpeg'] : undefined }, backendOptions: { busy: true } });
   await h.mount(showResult);
   await until(() => painted(h.frame()));
@@ -260,10 +260,8 @@ test('a busy device offers a takeover, which needs the person to confirm', { ski
   await h.view.getByText('The agent is using this iPhone right now.').waitFor();
   assert.equal(h.poki.count('screen_takeover'), 0);
   await h.view.locator('#takeover').click();
-  await h.view.getByText(/Taking over stops what it is doing/).waitFor();
-  assert.equal(h.poki.count('screen_takeover'), 0, 'the takeover ran before the person confirmed');
-  await h.view.locator('#confirm-yes').click();
   await until(() => h.poki.count('screen_takeover') === 1);
+  assert.equal(await h.view.locator('#confirm').count(), 0, 'the panel has no confirmation dialog of its own: approval belongs to the MCP client');
   // It carries the token of the gesture the agent refused.
   assert.equal(h.poki.calls.find(c => c.name === 'screen_takeover').args.token, 'token-1-abcdefghijklmnop');
 });

@@ -18,7 +18,7 @@ Run read-only checks before retrying failed actions or modifying local state.
 
 | Tool | In default `tools/list` | Arguments | Key return fields |
 | --- | --- | --- | --- |
-| `poki_mcp_status` | Yes | `{}` | `implementation` (version string), `commit`, `native_build`, `total_tools`, `devices` count, `approval_mode` (`ask-human`, `host`, or `operator-preapproved`), `approval_covers`, and optional `update` (`version`, `summary`, `url`, `command`). Runs even when the daemon reports outdated code. |
+| `poki_mcp_status` | Yes | `{}` | `implementation` (version string), `commit`, `native_build`, `total_tools`, `devices` count, `approval_mode` (`ask-human`, `host`, or `operator-preapproved`), `approval_mode_source`, `client_elicitation`, `approval_covers`, and optional `update` (`version`, `summary`, `url`, `command`). Runs even when the daemon reports outdated code. |
 | `list_devices` | Yes | `{ include_all_simulators?: boolean }` | `devices[]` with `id`, `connection` (`"USB"`, `"RemotePairing"`, or `"Simulator"`), `kind`, `name`, `model`, `osVersion`, `readiness`, `occupied`, or `blocked` and `action` when a phone is locked, untrusted, or unreachable. Includes `default` and `default_note` when exactly one device is listed, and `notice` when no physical iPhone is listed (`usbmuxd` sees no USB iPhone, or `usbmuxd` is not running). |
 | `get_device_info` | No | `{ device: string, include_settings?: boolean }` | `id`, `name`, `kind`, `connection`, `model` (`ProductType` on USB, such as `iPhone17,1`), `osVersion` (`ProductVersion`), `engine`, `mirror_status`, `screen` (`width`, `height`, `scale`, `units`), and optional `settings` (`appearance`, `text_size`, accessibility flags, unavailable over `RemotePairing`). |
 | `observe_device` | No | `{ device: string, source?: "auto" \| "accessibility" \| "ax" \| "ocr", max_elements?: number, include_offscreen?: boolean, include_image?: boolean }` | Current PNG screenshot (unless `include_image: false`), `foreground` (`pid`, `bundle_id`, `name`), `elements[]` with `ref` and `frame`, `source`, `fallback_reason`, and `prompt` (`warning.kind: "passcode"` or alert buttons when a system prompt blocks the screen). |
@@ -111,7 +111,7 @@ Every device tool takes `device`; there is no selected device.
 
 - **Locked or dark display.** `observe_device` or `take_screenshot` returns `prompt.warning.kind: "passcode"`. `look` or `do` returns `screen: locked` or `screen: dark`.
 - **Paste or field errors.** Tools return `reason: "paste_permission"`, `the clipboard could not be read`, `the field's menu showed no Paste item`, or a `fill` field-confirmation error.
-- **Operator approval.** In `ask-human` mode a gated tool returns `executed: false` with `status: "cancelled"` or `"timeout"` when the dialog was declined or not answered. In `host` mode `request_human_action` returns `"This Poki MCP service runs in host approval mode, so it shows no dialog on its machine. ..."`.
+- **Approval.** In `ask-human` mode a gated tool returns `executed: false` with `approval: "declined"`, `"cancelled"`, `"not_confirmed"`, `"timeout"` or `"error"` when the question Poki asked through the client was not confirmed, or `"unsupported"` when the client does not support MCP elicitation. `request_human_action` from a client without elicitation fails with `"... this MCP client does not support elicitation ..."`.
 
 **What you fix yourself**
 
@@ -121,7 +121,7 @@ Every device tool takes `device`; there is no selected device.
 **When user action is required**
 
 - **Locked phone.** If `list_devices` reports `passcode_saved: true`, bring up the passcode entry and call `enter_passcode` once, as the skill's locked-iPhone section describes. Otherwise call `save_passcode` so the user can save the passcode in the passcode view (or on the Poki computer with `poki passcode set`), or ask them to unlock the iPhone manually. Never ask for the passcode in chat or type it yourself.
-- **Declined approval.** Nothing ran. Ask the user whether to try again before resending the gated step. In `host` mode, ask the user in the conversation instead of calling `request_human_action`.
+- **Declined approval.** Nothing ran. Ask the user whether to try again before resending the gated step. When the client does not support elicitation, ask the user in the conversation instead of calling `request_human_action`.
 
 Done when the task succeeds on a fresh screen read, or when you have confirmed the failure requires user action.
 

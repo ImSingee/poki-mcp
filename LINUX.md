@@ -55,8 +55,6 @@ Not supported on Linux:
   and friends), the OCR recognizer: without it `tap_text`, `wait_for`
   and `scroll_to` cannot find text accessibility does not reach
   (canvases, images), and the screenshot prompt check is skipped
-- Optional: `zenity`, used for the human-approval dialogs of sensitive
-  tools in `ask` mode, on a host with a display
 
 ## Setup
 
@@ -161,9 +159,9 @@ with an `Environment=` line in the unit when the state directory
 should differ from the default — and pass the same value to every
 client, as described next.
 
-The unit's environment also decides the approval mode. A user service
-normally has neither `DISPLAY` nor `WAYLAND_DISPLAY`, so it runs in
-`host` mode unless the unit sets `POKI_MCP_APPROVAL_MODE` (see
+`POKI_MCP_APPROVAL_MODE` in the unit's environment sets the approval
+mode of every session. Without it, each client's session gets `ask` when
+the client supports MCP elicitation, else `host` (see
 [Approval](#approval-on-linux) below).
 
 A stdio process never restarts this service. After an update, restart it
@@ -219,33 +217,33 @@ With a non-default state directory, give every client the same
 `POKI_MCP_STATE_DIR` (and the user service, if you run one): the
 `--env` flag for `claude mcp add`, or an `env` object next to `args`
 for Pi. A daemon a client starts takes its settings from that client's
-environment (never its secrets), so daemon settings such as
-`POKI_MCP_APPROVAL_MODE` go in the same place.
+environment (never its secrets), so daemon settings go in the same
+place. `POKI_MCP_APPROVAL_MODE` there sets that client's own session.
 
 ### Approval on Linux
 
 Sensitive tools (`install_app`, `uninstall_app`, `build_and_run`,
 `open_url`, `download_app_container`, `get_clipboard`, `set_clipboard`,
-`unpair_device`) need approval, and `POKI_MCP_APPROVAL_MODE` decides who gives it
-([details](docs/tools.md#approval--clipboard-behavior)). Without the
-variable, a daemon whose environment has neither `DISPLAY` nor
-`WAYLAND_DISPLAY` (a headless machine, an SSH session, a systemd user
-service) runs in `host` mode: Poki shows no dialog, and the MCP client
+`unpair_device`, `screen_takeover`) need approval
+([details](docs/tools.md#approval--clipboard-behavior)). Poki shows no
+dialog on its host, with or without a display, and needs no `zenity`:
+in `ask` mode it asks the person through the MCP client that made the
+call, with an MCP elicitation. Without `POKI_MCP_APPROVAL_MODE`, a
+session whose client supports elicitation is in `ask` mode, and any
+other session is in `host` mode: Poki asks nothing, and the MCP client
 decides from the tools' `destructiveHint`/`openWorldHint` annotations.
+With an explicit `ask` and a client without elicitation, the tools are
+refused. `POKI_MCP_APPROVAL_MODE=allow` lets them run with nobody asked.
 
-**LobeHub's MCP tool permission defaults to `auto`.** With Poki as a
-stdio MCP server on a headless Linux machine reached through
-`lh connect`, these tools therefore run with no confirmation at all
-unless you set them to require approval in the LobeHub connector's
-tool settings. In `host` mode `batch_commands` and `run_code` refuse
-these tools, so the client is always asked about the tool itself.
-Setting up the connector, binding it to the machine that
-runs Poki, and the pairing view are described in
-[docs/lobehub.md](docs/lobehub.md).
-
-With a display, the default is `ask`, which shows a `zenity` question
-dialog. `POKI_MCP_APPROVAL_MODE=allow` lets the tools run with nobody
-asked.
+**LobeHub's MCP tool permission defaults to `auto`, and its `lh connect`
+device runtime does not handle elicitation yet.** With Poki as a stdio
+MCP server reached through `lh connect`, the session is therefore in
+`host` mode, and these tools run with no confirmation at all unless you
+set them to require approval in the LobeHub connector's tool settings.
+In `host` mode `batch_commands` and `run_code` refuse these tools, so
+the client is always asked about the tool itself. Setting up the
+connector, binding it to the machine that runs Poki, and the pairing
+view are described in [docs/lobehub.md](docs/lobehub.md).
 
 To serve clients on other machines (a home server or a router, as in
 [deploy/istoreos](deploy/istoreos/README.md)), set `POKI_BIND_HOST` to
@@ -271,7 +269,6 @@ Host: Arch Linux (x86_64), usbmuxd 1.1.1, Node.js 24.22, pymobiledevice3
 | `list_elements` (accessibility tree, 420×912 pt) | works |
 | `take_screenshot` (lossless device capture) | works |
 | `tap` (open and close an app sidebar, verified by tree changes) | works |
-| Approval dialog via `zenity` (dialog timeout leaves the action unapproved) | works |
 | Wireless control over the LAN (RemotePairing to the iPhone's LAN address; live TCP tunnel, tree and screenshot over Wi-Fi) | works |
 | `type_text`, `swipe`, `press_key` on the real device | works |
 | `terminate_app`, `list_crashes`, `get_crash` over USB (pymobiledevice3 paths) | works, including the `already_stopped` result for an app that is not running |
@@ -334,13 +331,9 @@ The screen panel (`show_screen`, [the live screen](docs/tools.md#live-screen)) n
   protected (`PERM_DENIED`), so pulling the root itself always
   aborts. `SystemData` is system-managed and the service denies
   reading it, so it is not part of the export.
-- In `ask` mode, human approval for sensitive tools uses a `zenity`
-  question dialog. Without zenity the tools raise an explicit error
-  instead of silently proceeding. Without a display the default is
-  `host` mode, where the MCP client decides; see
+- Approval questions go to the MCP client as MCP elicitations, so a
+  headless host asks the same way as a desktop; see
   [Approval on Linux](#approval-on-linux).
-  `POKI_MCP_APPROVAL_MODE=allow` remains available for hosts where
-  unapproved sensitive actions are acceptable.
 - On some Linux npm setups, `npm ci` silently skips sharp's prebuilt
   `@img` packages and sharp then fails trying to build from source.
   `bin/setup` installs with `--ignore-scripts` on Linux and runs
@@ -376,9 +369,10 @@ The screen panel (`show_screen`, [the live screen](docs/tools.md#live-screen)) n
   MCP Apps view (`src/views/`)
 - `src/config.mjs`: default state directory follows the XDG state
   convention on Linux (macOS path unchanged)
-- `src/human.mjs`: approval dialogs fall back to `zenity` on Linux;
-  without a display the default approval mode is `host`, where the MCP
-  client decides
+- `src/approval.mjs` and `src/elicitation.mjs`: approvals and
+  `request_human_action` ask through the calling MCP client (MCP
+  elicitation) instead of a dialog on the host (osascript upstream);
+  a client without elicitation gets `host` mode by default
 - `src/platform.mjs` and `src/work.mjs`: app-package and property-list
   work uses `plistutil` and zip/unzip on Linux in place of the
   macOS-only `plutil` and `ditto` (the macOS tools are unchanged);
@@ -396,9 +390,8 @@ The screen panel (`show_screen`, [the live screen](docs/tools.md#live-screen)) n
   request, so the first device call no longer pays for helper start
   and session setup inline (previously that cost landed inside the
   first call and could outlast a client's request timeout)
-- `test/fixture.mjs`: the fixture stubs `zenity` alongside `osascript`,
-  so the approval-dialog flow is exercised on the Linux branch too;
-  it also stubs `pymobiledevice3`, so the coordination suite covers
+- `test/fixture.mjs`: the fixture stubs `osascript` and `zenity` only
+  to show that nothing starts them; it also stubs `pymobiledevice3`, so the coordination suite covers
   the Linux device-service paths above
 - `.github/workflows/tests.yml` (new): CI on Ubuntu — the full
   `./bin/setup`, the agent dependencies, then each test file in its

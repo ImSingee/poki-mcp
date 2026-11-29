@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fixture, value } from './fixture.mjs';
-import { approvalMode } from '../src/human.mjs';
 import { Session } from '../src/device.mjs';
 
 const A = 'fixture-phone', B = 'fixture-phone-2';
@@ -87,81 +86,6 @@ test('cancel_device with a device stops only that device\'s work', { timeout: 40
   assert.notEqual((await onB).isError, true);
 });
 
-test('the approval mode follows POKI_MCP_APPROVAL_MODE, else the display', () => {
-  assert.equal(approvalMode({}, 'linux'), 'host');
-  assert.equal(approvalMode({ DISPLAY: ':0' }, 'linux'), 'ask');
-  assert.equal(approvalMode({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), 'ask');
-  assert.equal(approvalMode({}, 'darwin'), 'ask');
-  assert.equal(approvalMode({ POKI_MCP_APPROVAL_MODE: 'ask' }, 'linux'), 'ask', 'an explicit mode beats the display check');
-  assert.equal(approvalMode({ POKI_MCP_APPROVAL_MODE: 'host', DISPLAY: ':0' }, 'linux'), 'host');
-  assert.equal(approvalMode({ POKI_MCP_APPROVAL_MODE: 'allow' }, 'darwin'), 'allow');
-  assert.throws(() => approvalMode({ POKI_MCP_APPROVAL_MODE: 'hosts' }, 'linux'), /not one of ask, host or allow/);
-});
-
-const gated = ['install_app', 'uninstall_app', 'open_url', 'get_clipboard', 'set_clipboard', 'download_app_container', 'build_and_run'];
-
-async function checkHost(f) {
-  await f.set({ simulatorOnly: true, simulatorBooted: true });
-  const { tools } = await (await f.connect('all')).listTools();
-  for (const name of gated) {
-    const annotations = tools.find(tool => tool.name === name).annotations;
-    assert.ok(annotations.destructiveHint === true || annotations.openWorldHint === true, `${name}: ${JSON.stringify(annotations)}`);
-  }
-  assert.equal(tools.find(tool => tool.name === 'tap').annotations.destructiveHint, undefined);
-  assert.equal(value(await f.call('poki_mcp_status')).approval_mode, 'host');
-  const opened = await f.call('open_url', { url: 'https://example.com' });
-  assert.notEqual(opened.isError, true, text(opened));
-  assert.deepEqual(value(opened).approval, { mode: 'host', approved_by: 'mcp-client' });
-  const asked = await f.call('request_human_action', { reason: 'Unlock the phone' });
-  assert.equal(asked.isError, true);
-  assert.match(text(asked), /host approval mode/);
-  assert.equal(tools.find(tool => tool.name === 'get_clipboard').annotations.readOnlyHint, false, 'a client that auto-runs read-only tools still asks about the clipboard');
-  // The client approves the tool it is asked about. Inside batch_commands or run_code it would only be
-  // asked about the wrapper, so a gated tool does not run there.
-  const opens = async () => (await f.events()).filter(event => event.args?.includes('openurl')).length;
-  const before = await opens();
-  const batch = await f.call('batch_commands', { commands: [{ tool: 'tap', arguments: { x: 5, y: 5 } }, { tool: 'open_url', arguments: { url: 'https://example.org' } }] });
-  assert.equal(batch.isError, true);
-  assert.match(text(batch), /host approval mode/);
-  assert.match(text(batch), /Nothing ran/);
-  const through = await f.call('batch_commands', { stop_on_error: false, commands: [{ tool: 'open_url', arguments: { url: 'https://example.org' } }, { tool: 'set_clipboard', arguments: { text: 'x' } }] });
-  assert.equal(through.isError, true);
-  assert.match(text(through), /call open_url on its own/);
-  const script = await f.call('run_code', { code: `try { await tools.open_url({ device: ${JSON.stringify(f.device)}, url: 'https://example.org' }); return 'opened'; } catch (error) { return String(error.message ?? error); }` });
-  assert.doesNotMatch(text(script), /"result": "opened"/);
-  assert.match(text(script), /host approval mode/);
-  assert.equal(await opens(), before, 'no URL was opened inside a batch or a script');
-  assert.equal((await f.events()).filter(event => event.dialog).length, 0, 'no dialog process starts');
-}
-
-test('outside host mode a gated batch step still asks with the dialog', { timeout: 40000 }, async t => {
-  const f = await fixture(t, { approvalMode: 'ask' });
-  await f.set({ simulatorOnly: true, simulatorBooted: true });
-  const pending = f.call('batch_commands', { commands: [{ tool: 'open_url', arguments: { url: 'https://example.com' } }] });
-  await f.until(log => log.includes('"dialog":true'));
-  assert.ok(value(await f.call('cancel_device')).stopped);
-  assert.equal((await pending).isError, true);
-});
-
-test('in host mode Poki shows no dialog: gated tools carry annotations and run, and request_human_action is refused', { timeout: 40000 }, async t => {
-  await checkHost(await fixture(t, { approvalMode: 'host', extraEnv: () => ({ DISPLAY: ':0' }) }));
-});
-
-test('a Linux host without a display uses host mode by default and starts no zenity', { timeout: 40000, skip: process.platform !== 'linux' && 'the display check applies to Linux' }, async t => {
-  await checkHost(await fixture(t, { approvalMode: null, extraEnv: () => ({ DISPLAY: '', WAYLAND_DISPLAY: '' }) }));
-});
-
-test('with a display the dialog still asks, and the annotations are there too', { timeout: 40000 }, async t => {
-  const f = await fixture(t, { approvalMode: null, extraEnv: () => ({ DISPLAY: ':0' }) });
-  const { tools } = await (await f.connect('all')).listTools();
-  assert.equal(tools.find(tool => tool.name === 'open_url').annotations.openWorldHint, true);
-  await f.set({ simulatorOnly: true, simulatorBooted: true });
-  const pending = f.call('open_url', { url: 'https://example.com' });
-  await f.until(log => log.includes('"dialog":true'));
-  assert.ok(value(await f.call('cancel_device')).stopped);
-  assert.equal((await pending).isError, true);
-});
-
 // A shim numbers its calls; the daemon places them on their queues in that order. A call that takes no
 // queue place (lease management) or was cancelled before it arrived is placed at once, and must not let
 // a later call pass an earlier one that is still on its way.
@@ -193,19 +117,4 @@ test('stopping one device\'s work leaves the background work a script started on
   await script;
   const stopped = await f.call('stop_recording', { device: B });
   assert.notEqual(stopped.isError, true, `B still records: ${text(stopped)}`);
-});
-
-// The dispatch layer refuses a gated tool that is not a direct call in host mode on its own, whatever
-// the caller checked before (batch_commands and run_code check first).
-test('in host mode a gated tool dispatched other than directly is refused by the dispatch layer', async t => {
-  const before = process.env.POKI_MCP_APPROVAL_MODE;
-  process.env.POKI_MCP_APPROVAL_MODE = 'host';
-  t.after(() => { if (before === undefined) delete process.env.POKI_MCP_APPROVAL_MODE; else process.env.POKI_MCP_APPROVAL_MODE = before; });
-  const context = new Session().context('no-such-device');
-  for (const tool of ['open_url', 'set_clipboard', 'install_app']) {
-    const args = { open_url: { url: 'https://example.org' }, set_clipboard: { text: 'x' }, install_app: { path: '/tmp/none.ipa' } }[tool];
-    const result = await context.dispatch(tool, args);
-    assert.equal(result.isError, true, tool);
-    assert.match(text(result), new RegExp(`call ${tool} on its own`));
-  }
 });

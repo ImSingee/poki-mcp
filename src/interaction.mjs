@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { askHuman } from './human.mjs';
+import { askForAction } from './approval.mjs';
 import { screenIdentity } from './screen-identity.mjs';
 import { flagOn } from './element-flags.mjs';
 import { readPasscode, noPasscodeMessage } from './passcodes.mjs';
@@ -692,7 +692,7 @@ export async function interaction(ctx, name, args) {
         throw new DOMException('Timed out waiting for the requested text condition.', 'TimeoutError');
       });
     }
-    case 'request_human_action': return askHuman(args.reason, args.timeout_seconds ?? 300);
+    case 'request_human_action': return askForAction(args.reason, args.timeout_seconds ?? 300, await ctx.target().catch(() => undefined));
     case 'wait': await pause(args.seconds * 1000); return { waited: args.seconds };
     default: return undefined;
   }

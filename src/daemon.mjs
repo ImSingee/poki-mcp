@@ -13,7 +13,9 @@ import { startUpdateChecks } from './update-check.mjs';
 import { warnIfNativeStale } from './build-info.mjs';
 import { closeLocalHelpers, remoteDevices, warmRemote } from './remote.mjs';
 import { version, codeFingerprint, currentCodeFingerprint, setServiceStart } from './build-info.mjs';
-import { approvalMode } from './human.mjs';
+import { configuredApproval, sessionApproval } from './approval.mjs';
+import { Elicitations, formElicitation } from './elicitation.mjs';
+import { approvedTools } from './tools.mjs';
 import { screens } from './stream/hub.mjs';
 import { pairingJobs } from './pairing/jobs.mjs';
 import { runningDaemon, pidNamespace } from './daemon-launch.mjs';
@@ -28,7 +30,10 @@ const port = portIndex < 0 ? (auto ? 0 : 47825) : Number(process.argv[portIndex 
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
 const idleExitMs = Number(process.env.POKI_DAEMON_IDLE_EXIT_MS ?? 600000);
 if (!Number.isFinite(idleExitMs) || idleExitMs <= 0) throw new Error('POKI_DAEMON_IDLE_EXIT_MS must be a positive number of milliseconds.');
-const approval = approvalMode();
+// The service's own approval mode, or undefined: then each session's mode follows its client
+// (approval.mjs sessionApproval).
+const approval = configuredApproval();
+const elicitations = new Elicitations();
 if (auto) {
   const other = await runningDaemon().catch(() => undefined);
   // Not this process: it does not listen yet.
@@ -143,8 +148,28 @@ async function pruneSessions() {
 const versionInfo = async () => {
   const reasons = busyReasons();
   // stale: this checkout's files changed after this process loaded them.
-  return { version, code: codeFingerprint, stale: await currentCodeFingerprint() !== codeFingerprint, pid: process.pid, instance, auto, approval_mode: approval, sessions: sessions.size, busy: reasons.length > 0, busy_reasons: reasons };
+  return { version, code: codeFingerprint, stale: await currentCodeFingerprint() !== codeFingerprint, pid: process.pid, instance, auto, approval_mode: approval ?? 'per-session', sessions: sessions.size, busy: reasons.length > 0, busy_reasons: reasons };
 };
+
+// The tools that may ask the person whatever the approval mode: request_human_action, and the
+// wrappers whose steps may include it or a gated tool.
+const asksAnyway = new Set(['request_human_action', 'batch_commands', 'run_code']);
+const maxBody = 4 * 1024 * 1024;
+// A POST body, read here rather than by the transport so an answer to a question can be routed first.
+async function readJson(req) {
+  if (Number(req.headers['content-length']) > maxBody) return { status: 413, error: { code: -32000, message: 'Request body too large' } };
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > maxBody) return { status: 413, error: { code: -32000, message: 'Request body too large' } };
+      chunks.push(chunk);
+    }
+  } catch { return { status: 400, error: { code: -32000, message: 'The request body could not be read' } }; }
+  try { return { body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }; }
+  catch { return { status: 400, error: { code: -32700, message: 'Parse error: Invalid JSON' } }; }
+}
 
 async function handle(req, res) {
   if (!validHost(req, res) || !validOrigin(req, res)) return;
@@ -212,18 +237,45 @@ async function handle(req, res) {
     for (const operation of coordinator.operations) if (operation.owner === devices && operation.requestId === id) operation.controller.abort(new DOMException('Request cancelled', 'AbortError'));
     res.end('{}'); return;
   }
+  // A stdio shim says on every request whether its real client takes elicitation, and which approval
+  // mode its own environment asks for; a client connected straight over HTTP says the first in its
+  // initialize below.
+  const elicitationHeader = req.headers['x-poki-mcp-elicitation'];
+  if (elicitationHeader === 'form' || elicitationHeader === 'none') devices.elicitation = elicitationHeader === 'form';
+  const requestedHeader = req.headers['x-poki-mcp-approval-mode'];
+  if (typeof requestedHeader === 'string') {
+    try { devices.requestedApproval = configuredApproval(requestedHeader, 'x-poki-mcp-approval-mode'); }
+    catch (error) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: error.message })); return; }
+  }
+  let body;
+  if (req.method === 'POST') {
+    const read = await readJson(req);
+    if (read.error) { res.writeHead(read.status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: read.error })); return; }
+    body = read.body;
+    // The client's answer to a question a tool call of this session asked (elicitation.mjs).
+    if (elicitations.deliver(session, body)) { res.writeHead(202); res.end(); return; }
+    if (!Array.isArray(body) && body?.method === 'initialize' && elicitationHeader === undefined) devices.elicitation = formElicitation(body.params?.capabilities);
+  }
+  // A tool call that may ask the person something is answered on a stream (SSE), which carries the
+  // question to the client before the result; every other request gets a plain JSON reply.
+  const call = body && !Array.isArray(body) && body.method === 'tools/call' && body.id !== undefined ? body : undefined;
+  const { mode, source } = sessionApproval({ service: approval, requested: devices.requestedApproval, elicitation: devices.elicitation });
+  const tool = call?.params?.name;
+  const asks = Boolean(call && devices.elicitation && (asksAnyway.has(tool) || (mode === 'ask' && approvedTools.has(tool))));
+  const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !asks });
+  const callApproval = { mode, source, elicitation: Boolean(devices.elicitation),
+    ...(asks ? { elicit: (params, timeoutMs, signal) => elicitations.ask({ session, transport, relatedRequestId: call.id, params, timeoutMs, signal }) } : {}) };
   const server = createServer((name, args, extra) => {
     if (devices.cancelledRequests?.delete(extra?.requestId)) { devices.placed(extra?.order); throw new DOMException('Request cancelled', 'AbortError'); }
-    return withCallLog(session, name, () => devices.call(name, args, extra?.signal, extra?.requestId, extra?.order));
+    return withCallLog(session, name, () => devices.call(name, args, extra?.signal, extra?.requestId, extra?.order, callApproval));
   });
-  const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   active.add(server);
   const post = req.method === 'POST';
   if (post) posting++;
   res.once('close', () => { active.delete(server); if (post) posting--; void server.close(); });
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, body);
     // A direct HTTP client's initialize passes through this server; the shim's own client
     // (poki-mcp-bridge) does not count: the shim names its real client in its header instead.
     const introduced = server.server?.getClientVersion?.()?.name;
@@ -255,7 +307,7 @@ await chmod(endpointFile, 0o600);
 // mcp.json names this daemon when it holds this daemon's address and token. Pids are not compared: two
 // daemons in different PID namespaces can have the same one.
 const ours = named => named?.url === entry.url && named?.token === token && named?.instance === instance;
-console.log(JSON.stringify({ event: 'ready', pid: process.pid, url: entry.url, endpointFile, tools: definitions.length, auto, approval_mode: approval }));
+console.log(JSON.stringify({ event: 'ready', pid: process.pid, url: entry.url, endpointFile, tools: definitions.length, auto, approval_mode: approval ?? 'per-session' }));
 
 const stopUpdateChecks = startUpdateChecks();
 // Sessions whose shim went quiet are dropped within a second, whichever way this daemon was started.

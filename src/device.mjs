@@ -19,7 +19,7 @@ import { runPasscodeTool } from './passcode-tools.mjs';
 import { screens } from './stream/hub.mjs';
 import { platformTool, inventorySimulators, simulatorModels, readSettings, closePlatform } from './platform.mjs';
 import { interaction, promptWarning, readScreen, describeScreen, screenChanged, whatMoved, justReadMs, confirmAfterMs, launchWithinMs, launchPollMs } from './interaction.mjs';
-import { askHuman, approvalMode } from './human.mjs';
+import { approvalMode, approvalNames, approvalRecord, askApproval, currentApproval } from './approval.mjs';
 import { simulatorRequest } from './simulator.mjs';
 import { prepareRecordingInput, resumeRecordings } from './recording.mjs';
 import { updateNotice } from './update-check.mjs';
@@ -507,13 +507,17 @@ export class DeviceContext {
       const refused = direct ? null : hostGated(name, mode);
       if (refused) return { isError: true, ...text({ executed: false, error: refused }), _meta: { stop_reason: 'error' } };
       if (approvedTools.has(name)) await this.target();
-      const approval = mode === undefined ? undefined : { allow: { mode: 'operator-preapproved', approved_by: 'operator' }, host: { mode: 'host', approved_by: 'mcp-client' }, ask: { mode: 'ask-human', approved_by: 'human' } }[mode];
-      if (approval?.mode === 'ask-human') {
-        const detail = args.path ?? args.project_path ?? args.bundle_id ?? args.url ?? (name === 'set_clipboard' ? `${Buffer.byteLength(args.text)} 字节的文本` : '');
-        const action = { install_app: '安装应用', uninstall_app: '卸载应用', build_and_run: '构建并运行应用', open_url: '打开链接', download_app_container: '下载应用数据', get_clipboard: '读取剪贴板', set_clipboard: '写入剪贴板' }[name];
-        const target = await this.target();
-        const result = await askHuman(`是否允许${action}？\n设备：${target.name ?? target.id}\n${detail}`, 120);
-        if (!result.completed) return { isError: true, ...text({ ...result, executed: false }), _meta: { stop_reason: result.status === 'timeout' ? 'timeout' : 'cancelled' } };
+      const approval = mode === undefined ? undefined : approvalRecord(mode);
+      if (mode === 'ask') {
+        const size = name === 'set_clipboard' ? Buffer.byteLength(args.text) : 0;
+        const does = {
+          install_app: `It will install ${args.path ?? 'an app'}.`, uninstall_app: `It will uninstall ${args.bundle_id ?? 'an app'}.`,
+          build_and_run: `It will build ${args.project_path ?? args.path ?? 'a project'} and run it.`, open_url: `It will open ${args.url}.`,
+          download_app_container: `It will copy the data of ${args.bundle_id ?? 'an app'} to this computer.`, get_clipboard: 'It will read the clipboard and pass its contents to the agent.',
+          set_clipboard: `It will replace the clipboard with ${size} bytes of text.`,
+        }[name] ?? '';
+        const refusal = await askApproval(name, await this.target(), does);
+        if (refusal) return { isError: true, ...text({ executed: false, approval: refusal.status, error: refusal.message }), _meta: { stop_reason: refusal.stop } };
       }
       if (platformTools.has(name)) {
         const { _meta, ...result } = { ...await platformTool(this, name, args), ...(approval ? { approval } : {}) };
@@ -657,7 +661,7 @@ export class DeviceContext {
           if (unchanged) result = { ...result, instruction: unchangedAdvice };
           // The input layers always answer false here. Only a touch is compared inside a batch; the batch ends with the screen.
           if (this.inBatch && result.screen_change_verified === false) { const { screen_change_verified, ...rest } = result; result = rest; }
-          // The user's answer is the result: a confirmed dialog is a success, and an unanswered one an ordinary failure for stop_on_error to decide.
+          // The user's answer is the result: a confirmed question is a success, and an unanswered one an ordinary failure for stop_on_error to decide.
           if (name === 'request_human_action') return { ...(result.completed ? {} : { isError: true, _meta: { stop_reason: 'error' } }), ...text(result) };
           if (result.stopped || result.isError) return { isError: true, ...text(result), _meta: { stop_reason: result.stop_reason ?? (result.stopped ? 'cancelled' : 'unknown') } };
           if (name === 'wait_for') return { content: [...text(result).content, { type: 'image', data: this.frame.data.toString('base64'), mimeType: 'image/png' }] };
@@ -693,6 +697,16 @@ export const blockedAction = (device, error = '', platform = process.platform, d
 // One MCP session: who owns leases, background work (recordings, simulated locations) and accepted
 // calls, and the per-device state it keeps (one DeviceContext per device it used). Every tool call
 // names its device; the session routes it to that device's context and queue (coordination.mjs).
+// How poki_mcp_status explains where the session's approval mode comes from, and what it covers.
+const approvalSources = { service: 'POKI_MCP_APPROVAL_MODE of the Poki MCP service', client: 'this client\'s POKI_MCP_APPROVAL_MODE or poki mcp --approval-mode', default: 'the default: ask when the client supports MCP elicitation, else host' };
+const notGated = 'Taps, typing and other input inside apps, including a delete confirmed with a tap, are not gated.';
+function approvalScope(mode, elicitation) {
+  if (mode === 'host') return `Poki asks nothing. The MCP client decides whether the tools in approval_covers run: they carry destructiveHint/openWorldHint annotations, and a client that runs tools without asking (LobeHub's default, for example) runs them unconfirmed. ${notGated}`;
+  if (mode === 'allow') return `Nobody is asked: the tools in approval_covers run without approval. ${notGated}`;
+  if (!elicitation) return `The tools in approval_covers need a person's approval, which Poki asks through the MCP client (MCP elicitation), but this client does not support elicitation, so they are refused. Use a client with elicitation, or approval mode host or allow. ${notGated}`;
+  return `Before a tool in approval_covers runs, Poki asks the person through this MCP client (MCP elicitation) and runs it only when they confirm. ${notGated}`;
+}
+
 export class Session {
   contexts = new Map(); backgroundDevices = new Map(); physicalNames = new Map();
   // queues: the last accepted call per device, which the next call to it waits for. routing: the
@@ -722,7 +736,8 @@ export class Session {
   // A closed session takes no more calls: the daemon has dropped it, so work started on it would have
   // no owner that could release or stop it.
   close() { this.closed = true; return this.coordinator.end(this, 'session_closed'); }
-  async call(name, args = {}, requestSignal, requestId, order) {
+  // approval: this call's approval context from the daemon (approval.mjs currentApproval).
+  async call(name, args = {}, requestSignal, requestId, order, approval) {
     if (this.closed) throw new Error('This MCP session was closed. Start a new one.');
     if (managementTools.has(name) && name !== 'acquire_device') {
       this.placed(order);
@@ -736,7 +751,7 @@ export class Session {
       const scope = lease?.device ?? named;
       return text(await this.coordinator.end(this, 'cancelled', scope === undefined ? undefined : [scope]));
     }
-    return this.coordinator.call(this, name, args, requestSignal, requestId, order);
+    return this.coordinator.call(this, name, args, requestSignal, requestId, order, approval);
   }
   // Resolves once every call before `order` in its stream has been placed on its queue, or after
   // orderWaitMs when one of them never arrives (cancelled before it was sent): only then are the
@@ -846,12 +861,13 @@ export class Session {
     if (this.coordinator.unavailable.has(matches[0].id)) throw new Error(this.coordinator.unavailable.get(matches[0].id));
     return matches[0].id;
   }
-  // A takeover stops other sessions' work on the device, so it is a gated tool: in ask mode a person
-  // on this computer confirms it as well as in the panel; in host mode the MCP client asked.
+  // A takeover stops other sessions' work on the device, so it is a gated tool: in ask mode the person
+  // confirms it through the MCP client that hosts the panel as well as in the panel; in host mode that
+  // client asked.
   async approveTakeover(target) {
     if (approvalMode() !== 'ask') return undefined;
-    const answer = await askHuman(`是否允许在屏幕面板中接管这台 iPhone？\n设备：${target.name ?? target.id}\n这会停止其他会话在这台 iPhone 上正在进行的操作、录屏和模拟位置，并在面板打开期间让其他会话无法使用它。`, 120);
-    return answer.completed ? undefined : { refused: true, message: answer.status === 'timeout' ? 'Nobody confirmed the takeover on the Poki computer in time.' : 'The takeover was declined on the Poki computer.', detail: { approval: answer.status } };
+    const refusal = await askApproval('screen_takeover', target, 'The screen panel takes the iPhone over: it stops what other sessions are doing on it, their recordings and simulated locations, and keeps them off it while the panel is open.');
+    return refusal ? { refused: true, message: refusal.message, detail: { approval: refusal.status } } : undefined;
   }
   // The device a screen panel shows. Watching needs no lease, so a person can see what the agent does
   // with a device it holds and take over from there; screen_input checks the lease for each gesture.
@@ -920,13 +936,11 @@ export class Session {
     const args = definitions.find(d => d[0] === name)[2].parse(original);
     checkWork();
     if (name === 'poki_mcp_status') {
-      const mode = approvalMode();
+      const approval = currentApproval(), mode = approval.mode;
       const deviceTools = definitions.filter(([tool]) => !sessionLevel.has(tool) && !managementTools.has(tool) && !pairingTools.has(tool) && !screenTools.has(tool) && !passcodeTools.has(tool)).length;
       return text({ update: await updateNotice(), implementation: `Poki MCP ${version}`, ...await buildInfo(), registered_device_tools: deviceTools, management_tools: managementTools.size, pairing_tools: pairingTools.size, screen_tools: screenTools.size, passcode_tools: passcodeTools.size, total_tools: definitions.length, devices: (await this.inventory()).length,
-        approval_mode: { allow: 'operator-preapproved', host: 'host', ask: 'ask-human' }[mode], approval_covers: [...approvedTools],
-        approval_scope: mode === 'host'
-          ? 'Poki shows no dialog. The MCP client decides whether the tools in approval_covers run: they carry destructiveHint/openWorldHint annotations, and a client that runs tools without asking (LobeHub\'s default, for example) runs them unconfirmed. Taps, typing and other input inside apps are not gated.'
-          : 'Only the tools in approval_covers ask for approval. Taps, typing and other input inside apps, including a delete confirmed with a tap, are not gated.' });
+        approval_mode: approvalNames[mode], approval_mode_source: approvalSources[approval.source], client_elicitation: approval.elicitation, approval_covers: [...approvedTools],
+        approval_scope: approvalScope(mode, approval.elicitation) });
     }
     await requireCurrentCode();
     const devices = await this.describeDevices(args.include_all_simulators);
@@ -967,13 +981,13 @@ export class Session {
     if (matches.length > 1) throw new Error(`Several paired devices match ${JSON.stringify(query)}: ${matches.map(d => `${d.name} (${d.id})`).join(', ')}. Pass the id.`);
     const [target] = matches;
     if (this.coordinator.unavailable.has(target.id)) throw new Error(this.coordinator.unavailable.get(target.id));
-    // An approved tool like uninstall_app: in ask mode a person on this computer confirms it; in host
-    // mode the MCP client did (its annotations mark it destructive); in allow mode nobody is asked.
+    // An approved tool like uninstall_app: in ask mode the person confirms it through the MCP client;
+    // in host mode the client did (its annotations mark it destructive); in allow mode nobody is asked.
     const mode = approvalMode();
-    const approval = { allow: { mode: 'operator-preapproved', approved_by: 'operator' }, host: { mode: 'host', approved_by: 'mcp-client' }, ask: { mode: 'ask-human', approved_by: 'human' } }[mode];
+    const approval = approvalRecord(mode);
     if (mode === 'ask') {
-      const answer = await askHuman(`是否允许移除无线配对？\n设备：${target.name} (${target.id})\n这会停止所有会话在这台 iPhone 上的操作，并删除本机保存的配对。`, 120);
-      if (!answer.completed) return { isError: true, ...text({ ...answer, executed: false }), _meta: { stop_reason: answer.status === 'timeout' ? 'timeout' : 'cancelled' } };
+      const refusal = await askApproval('unpair_device', target, 'It stops every session\'s work on this iPhone and deletes the pairing saved on this computer.');
+      if (refusal) return { isError: true, ...text({ executed: false, approval: refusal.status, error: refusal.message }), _meta: { stop_reason: refusal.stop } };
     }
     // From here until the pairing is deleted, no session can resolve, lease or act on the device, so
     // nothing can start on it after the cleanup below.

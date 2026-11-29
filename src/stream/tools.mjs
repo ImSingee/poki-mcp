@@ -134,7 +134,8 @@ export async function screenInput(session, viewer, args, { signal, native = nati
 
 // Stops every other session's work and lease on the device, then holds it for the view while its
 // stream lasts. Needs a token from a refused gesture (so a person tried to use the panel) and the
-// approval of approve(target): in ask mode a dialog on this computer, in host mode the client's own.
+// approval of approve(target): in ask mode the person, asked through the MCP client hosting the panel;
+// in host mode that client's own.
 export async function takeOver(session, viewer, { token, approve } = {}) {
   const coordinator = session.coordinator, target = viewer.hub.target;
   const expires = viewer.takeoverTokens?.get(token);

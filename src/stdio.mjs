@@ -10,7 +10,8 @@ import { sanitizeClientName } from './pairing/wireless.mjs';
 import { randomUUID } from 'node:crypto';
 import { version } from './build-info.mjs';
 import { ensureDaemon, runningDaemon, olderRelease, sameDaemon } from './daemon-launch.mjs';
-import { approvalMode, stricterApproval } from './human.mjs';
+import { configuredApproval, stricterApproval } from './approval.mjs';
+import { formElicitation } from './elicitation.mjs';
 
 let endpoint;
 const session = process.env.POKI_MCP_SESSION ?? randomUUID();
@@ -34,6 +35,12 @@ const send = (path, init, to = endpoint) => {
   // (encodeURIComponent throws on a lone surrogate); encoded, because a name need not be ASCII.
   const client = sanitizeClientName(clientName());
   if (client) headers.set('x-poki-mcp-client-name', encodeURIComponent(client));
+  // Whether the real client takes elicitation, so the daemon can ask the person through it (and picks
+  // this session's default approval mode from it), and the approval mode this shim's environment asks
+  // for. Sent every time: a daemon reached after a restart has seen no initialize from this shim.
+  const elicitation = realElicitation();
+  if (elicitation !== undefined) headers.set('x-poki-mcp-elicitation', elicitation ? 'form' : 'none');
+  if (requestedMode) headers.set('x-poki-mcp-approval-mode', requestedMode);
   // The daemon this shim found; another at the same address answers 421.
   if (to.instance) headers.set('x-poki-mcp-instance', to.instance);
   return fetch(new URL(path, to.url), { ...init, headers });
@@ -46,12 +53,15 @@ const autostart = process.env.POKI_MCP_AUTOSTART !== '0';
 const unavailable = () => Object.assign(new Error(autostart
   ? `Poki MCP is not running (no service answers for ${endpointFile}). The next tool call starts it.`
   : `Poki MCP is not running (no service answers for ${endpointFile}), and POKI_MCP_AUTOSTART=0 keeps this client from starting one. Start the service, then retry.`), { code: 'poki_unavailable' });
-// The approval mode this client's environment asks for explicitly, when it is stricter than the one
-// the shared daemon runs with: calls are then refused rather than run under the weaker mode.
-const requestedMode = (() => { if (!process.env.POKI_MCP_APPROVAL_MODE?.trim()) return undefined; try { return approvalMode(); } catch { return undefined; } })();
+// The approval mode this client's environment asks for explicitly (POKI_MCP_APPROVAL_MODE, or poki mcp
+// --approval-mode). The daemon applies it to this session unless the service has a mode of its own
+// (an npm start service with POKI_MCP_APPROVAL_MODE); when that one is weaker, calls are refused
+// rather than run under it.
+let modeError;
+const requestedMode = (() => { try { return configuredApproval(); } catch (error) { modeError = `${error.message} Fix it in this client's MCP configuration; no tool runs until then.`; return undefined; } })();
 let modeConflict;
 const sessionTools = new Set(['poki_mcp_status', 'list_devices']);
-const conflictText = conflict => `This client asks for approval mode ${conflict.requested} (POKI_MCP_APPROVAL_MODE), but the running Poki MCP service (pid ${conflict.pid}) uses ${conflict.running}, set by the client that started it.`;
+const conflictText = conflict => `This client asks for approval mode ${conflict.requested} (POKI_MCP_APPROVAL_MODE), but the running Poki MCP service (pid ${conflict.pid}) uses ${conflict.running}, set by its own POKI_MCP_APPROVAL_MODE.`;
 const refusal = conflict => `${conflictText(conflict)} Device tools are refused so they do not run under the weaker mode. Stop that service (kill ${conflict.pid}); the next call starts one with this client's mode.`;
 // Reaches the daemon named in mcp.json. With start (a tool call only), also starts or replaces it.
 async function connectDaemon({ start }) {
@@ -65,7 +75,8 @@ async function connectDaemon({ start }) {
   // A new daemon (a new address or token: a restarted one may get its old pid back, in a container)
   // starts a new stream.
   if (!sameDaemon(endpoint, previous)) { stream = randomUUID(); sequence = 0; }
-  const daemonMode = endpoint.info?.approval_mode;
+  // per-session: the service has no mode of its own and applies this client's.
+  const daemonMode = endpoint.info?.approval_mode === 'per-session' ? undefined : endpoint.info?.approval_mode;
   modeConflict = requestedMode && daemonMode && daemonMode !== requestedMode ? { requested: requestedMode, running: daemonMode, pid: endpoint.info.pid, stricter: stricterApproval(requestedMode, daemonMode) } : undefined;
 }
 // Requests refused together reconnect once, and are sent again in the order they were refused; calls
@@ -102,7 +113,7 @@ async function request(path, init) {
     }
     try {
       const response = await send(path, { ...init, body }, to);
-      if (response.status !== 401 && response.status !== 421) return { response };
+      if (response.status !== 401 && response.status !== 421) return { response: call ? watchStream(response, call) : response };
       await response.body?.cancel();
       return { retry: to, status: response.status };
     } catch (error) {
@@ -118,6 +129,49 @@ async function request(path, init) {
   if (second.status === 421) throw new Error(`The Poki MCP service at ${endpoint.url} is not the one ${endpointFile} names. Retry the call.`);
   if (second.status === 401) throw new Error(`The running Poki MCP rejected the token in ${endpointFile}. Stop it; the next call starts it again.`);
   throw call ? new Error(`Poki MCP (pid ${endpoint.pid}) refused the connection. Retry the call.`) : unavailable();
+}
+// A tool call that may ask the person something is answered on a stream (daemon.mjs), whose headers
+// come long before the result. When that stream ends without the result, the daemon is gone: the call
+// fails now instead of waiting for its timeout.
+const lostCalls = new Map();
+const lostMessage = 'The connection to Poki MCP was lost during this call. The device may already have acted, so look at the screen before retrying.';
+function watchStream(response, call) {
+  const lost = lostCalls.get(call.params?._meta?.['poki/request_id']);
+  if (!lost || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response;
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  // The questions asked on this stream, by id: the ones this call is waiting on.
+  let buffered = '', answered = false;
+  const asked = new Set();
+  const look = text => {
+    buffered += text;
+    const events = buffered.split(/\r?\n\r?\n/);
+    buffered = events.pop();
+    for (const event of events) {
+      const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
+      try {
+        const message = JSON.parse(data);
+        if (message?.id === call.id && ('result' in message || 'error' in message)) answered = true;
+        if (message?.method === 'elicitation/create' && message.id !== undefined) asked.add(message.id);
+      } catch {}
+    }
+  };
+  // The call's questions go with it: they are withdrawn from the client too.
+  const gone = () => {
+    if (answered) return;
+    lost.abort(lostMessage);
+    for (const id of asked) relays.get(id)?.abort(lostMessage);
+  };
+  const body = new ReadableStream({
+    async pull(controller) {
+      let chunk;
+      try { chunk = await reader.read(); } catch (error) { gone(); controller.error(error); return; }
+      if (chunk.done) { look(decoder.decode()); gone(); controller.close(); return; }
+      look(decoder.decode(chunk.value, { stream: true }));
+      controller.enqueue(chunk.value);
+    },
+    cancel: reason => reader.cancel(reason),
+  });
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 // Closing a session, cancelling a call and the heartbeat are sent once, to the daemon this shim knows:
 // when that one is gone there is nothing to close, cancel or keep, and starting a new daemon for it
@@ -136,8 +190,20 @@ const heartbeat = setInterval(() => {
     .then(response => response.body?.cancel(), () => {}).finally(() => { beating = undefined; });
 }, heartbeatMs);
 heartbeat.unref();
+// The daemon asks the person through this shim's client, which passes each question on to the real
+// client and its answer back. The shim's client declares elicitation only when the real client did,
+// so it connects after the real client's initialize.
+// relays: the questions being relayed, by the daemon's id for each.
+const relayTimeoutMs = 3700000, relays = new Map();
 const connectClient = start => (async () => {
-  const client = new Client({ name: 'poki-mcp-bridge', version });
+  const elicits = realElicitation() === true;
+  const client = new Client({ name: 'poki-mcp-bridge', version }, elicits ? { capabilities: { elicitation: { form: {} } } } : {});
+  if (elicits) client.setRequestHandler('elicitation/create', async (request, ctx) => {
+    const relay = new AbortController();
+    relays.set(ctx.mcpReq.id, relay);
+    try { return await server.server.request({ method: 'elicitation/create', params: request.params }, { signal: AbortSignal.any([ctx.mcpReq.signal, relay.signal]), timeout: relayTimeoutMs }); }
+    finally { relays.delete(ctx.mcpReq.id); }
+  });
   await reconnect(start, endpoint);
   await client.connect(new StreamableHTTPClientTransport(endpoint.url, { fetch: (input, init) => request(new URL(input).pathname, init) }));
   return connected = client;
@@ -151,14 +217,20 @@ async function remoteClient(start) {
 
 // The name the MCP client introduced itself with, once its initialize reached this shim.
 const clientName = () => { try { return server.server?.getClientVersion?.()?.name; } catch { return undefined; } };
+// Whether the real client declared form elicitation in its initialize; undefined before that.
+const realElicitation = () => { try { const capabilities = server.server?.getClientCapabilities?.(); return capabilities ? formElicitation(capabilities) : undefined; } catch { return undefined; } };
 const server = createServer(async (name, args, extra) => {
+  // An approval mode this client asks for but that is not one: nothing runs under a guessed one.
+  if (modeError) return { isError: true, content: [{ type: 'text', text: modeError }] };
   const id = randomUUID();
   const cancel = () => { if (endpoint) void control('/request/cancel', { 'x-poki-request': id }).catch(() => {}); };
   extra.signal.addEventListener('abort', cancel, { once: true });
+  const lost = new AbortController();
+  lostCalls.set(id, lost);
   try {
     extra.signal.throwIfAborted();
     const client = await remoteClient(true);
-    const call = () => client.callTool({ name, arguments: args, _meta: { 'poki/request_id': id } }, { timeout: 3700000, signal: extra.signal });
+    const call = () => client.callTool({ name, arguments: args, _meta: { 'poki/request_id': id } }, { timeout: 3700000, signal: AbortSignal.any([extra.signal, lost.signal]) });
     let result = await call();
     // A service this kind of shim started, refusing the call before it touched a device because its
     // files changed (an update): replace it, as a new shim would, and send the call once more.
@@ -169,15 +241,21 @@ const server = createServer(async (name, args, extra) => {
     }
     if (modeConflict && name === 'poki_mcp_status') result = { ...result, content: [...(result.content ?? []), { type: 'text', text: `${conflictText(modeConflict)} The service's mode applies${modeConflict.stricter ? '; device tools are refused until it is restarted' : ''}.` }] };
     return result;
-  } finally { extra.signal.removeEventListener('abort', cancel); }
+  } catch (error) {
+    if (lost.signal.aborted) return { isError: true, content: [{ type: 'text', text: lostMessage }] };
+    throw error;
+  } finally { extra.signal.removeEventListener('abort', cancel); lostCalls.delete(id); }
 });
+// Once the real client has initialized (so its capabilities are known), a current daemon that already
+// runs is reached, while the client is still listing tools, so its first call does not wait for that.
+// None is started here: listing tools never starts one.
+server.server.oninitialized = () => {
+  void runningDaemon().then(running => {
+    if (running?.info && !running.info.stale && !olderRelease(running.info.version, version)) return remoteClient(false);
+  }).catch(() => {});
+};
 const transport = new StdioServerTransport();
 await server.connect(transport);
-// A current daemon that already runs is reached now, while the client is still listing tools, so its
-// first call does not wait for that. None is started here: listing tools never starts one.
-void runningDaemon().then(running => {
-  if (running?.info && !running.info.stale && !olderRelease(running.info.version, version)) return remoteClient(false);
-}).catch(() => {});
 let stopping;
 function stop() {
   return stopping ??= (async () => {

@@ -68,7 +68,7 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 
 デバイスを操作するツールにはすべて `device`（`list_devices` が返す id）が必要です。0.2.0 でツールのインターフェースが変わりました。[0.2.0 の互換性のない変更](docs/tools.md#breaking-changes-in-020) を参照してください。
 
-> **注意:** Poki はあなたの実際の iPhone を操作します。メッセージの送信や支払いを頼めば、本当に実行します。画面の内容は、あなたが設定したモデルサービスに送信されます。機微なツール（アプリのインストール、URL を開く、クリップボード）には承認が必要です。ディスプレイがある環境では、Poki は `zenity` のダイアログで確認します。ディスプレイのない Linux ホストでは `host` モードで動作し、ダイアログを出さず、MCP クライアントが判断します。LobeHub は既定で確認なしに MCP ツールを実行する（`auto`）ため、コネクタの設定でこれらのツールを承認必須にしてください。[承認について](docs/tools.md#approval--clipboard-behavior) を参照してください。
+> **注意:** Poki はあなたの実際の iPhone を操作します。メッセージの送信や支払いを頼めば、本当に実行します。画面の内容は、あなたが設定したモデルサービスに送信されます。機微なツール（アプリのインストール、URL を開く、クリップボード）には承認が必要です。Poki はホスト上にダイアログを出しません。MCP クライアントが MCP elicitation に対応していれば、Poki はそのクライアントを通じて確認します。対応していなければ `host` モードで動作し、MCP クライアントが判断します。LobeHub は既定で確認なしに MCP ツールを実行し（`auto`）、`lh connect` はまだ elicitation に対応していないため、コネクタの設定でこれらのツールを承認必須にしてください。[承認について](docs/tools.md#approval--clipboard-behavior) を参照してください。
 
 **ワイヤレス。** Tailscale または LAN 経由のリモート利用（RemotePairing）はブリッジに組み込まれておりプラットフォームに依存しません。iOS 27+ では最初のペアリングを `node bin/prepare-remote.mjs --wireless` でワイヤレスに作成できます。それより古いシステムでは従来どおり USB bootstrap を使います。[remote-iphone.md](docs/remote-iphone.md) の手順が、本リポジトリの状態ディレクトリでもそのまま使えます。Tailscale 経由の経路自体は Linux ホストでは未検証ですが、同じ RemotePairing の仕組みはローカルネットワーク経由で検証済みです（Tailscale のアドレスの代わりに iPhone の LAN アドレスを使用）。以後、自宅ではケーブルが不要になります。
 
@@ -84,7 +84,6 @@ node bin/call.mjs list_elements '{"device":"<device UUID>"}'
 | `take_screenshot`（ロスレスなデバイスキャプチャ） | 動作 |
 | `tap`、`swipe`、`press_key` | 動作 |
 | `type_text`（検証付きテキスト入力、完了後に元のクリップボードを復元） | 動作 |
-| `zenity` による承認ダイアログ | 動作 |
 | LAN 経由のワイヤレス操作（LAN IP への RemotePairing） | 動作 |
 | `npm test` | テストファイルは個別にはすべて通過。注記は [LINUX.md](LINUX.md) を参照 |
 

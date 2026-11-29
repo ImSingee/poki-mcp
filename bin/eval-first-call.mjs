@@ -154,7 +154,6 @@ async function makeShims(dir) {
   await mkdir(dir, { recursive: true });
   const files = {
     idevice: `#!/bin/sh\necho 'physical devices are disabled in this rig' >&2\nexit 1\n`,
-    osascript: `#!/bin/sh\necho cancelled\n`,
     xcrun: `#!/bin/sh
 case "$1" in
   devicectl) echo 'physical devices are disabled in this rig' >&2; exit 1;;

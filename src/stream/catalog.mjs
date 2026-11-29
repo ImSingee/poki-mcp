@@ -27,7 +27,7 @@ export const screenDefinitions = [
     button: z.enum(['home', 'lock', 'volume_up', 'volume_down']).optional(), key: z.string().min(1).max(20).optional(),
     modifiers: z.array(z.enum(['command', 'control', 'option', 'shift'])).max(4).optional(), text: z.string().min(1).max(2000).optional(),
   }), false],
-  ['screen_takeover', 'Take the device from the agent for the screen view, after the person confirmed it: stops the agent\'s work on this device and holds it for the view while the panel stays open. token is the takeover_token of a screen_input that was refused because the agent holds the device; it is used once. Needs approval.', z.object({ stream, token: z.string().min(16).max(128) }), false],
+  ['screen_takeover', 'Take the device from the agent for the screen view, under the session\'s approval mode: stops the agent\'s work on this device and holds it for the view while the panel stays open. token is the takeover_token of a screen_input that was refused because the agent holds the device; it is used once. Needs approval.', z.object({ stream, token: z.string().min(16).max(128) }), false],
   ['screen_rtc_config', 'Whether a screen stream can use WebRTC, and the ICE servers to use.', z.object({ stream }), true],
   ['screen_rtc_offer', 'Answer the screen view\'s WebRTC offer (complete, without trickle ICE).', z.object({ stream, sdp: z.string().min(1).max(65536) }), false],
 ];

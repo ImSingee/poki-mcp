@@ -57,8 +57,6 @@
   .placeholder { aspect-ratio: 9 / 19.5; display: grid; place-items: center; color: #9aa0a6; padding: 16px; text-align: center; }
   .hint { color: var(--text-2); font-size: 12px; }
   .error { color: var(--danger); font-size: 12px; white-space: pre-wrap; }
-  dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); max-width: 320px; }
-  dialog p { margin: 0 0 12px; }
 </style>
 </head>
 <body>
@@ -80,10 +78,6 @@
   </div>
   <div class="error" id="error" hidden></div>
 </main>
-<dialog id="confirm">
-  <p id="confirm-text">The agent is using this iPhone. Taking over stops what it is doing on this iPhone, and it cannot use the iPhone while you control it.</p>
-  <div class="bar"><button id="confirm-yes" class="primary">Take over</button><button id="confirm-no">Cancel</button></div>
-</dialog>
 <!-- poki:ext-apps -->
 <script type="module">
 const { App, PostMessageTransport, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } = globalThis.PokiExtApps;
@@ -655,20 +649,20 @@ function flushTyped() {
 $('home').onclick = () => sendInput({ kind: 'button', button: 'home' });
 $('lock').onclick = () => sendInput({ kind: 'button', button: 'lock' });
 
-// Taking over interrupts the agent: only after the person confirms, with the token of the gesture
-// the agent refused (used once). In ask approval mode the Poki computer asks too.
+// Taking over interrupts the agent, so the tool needs the token of a gesture the agent refused
+// (used once). Choosing Take over sends it; who confirms that tool call is the approval mode's
+// business: Poki asks through this MCP client in ask mode, the client itself decides in host mode.
 let takeoverToken;
-function askTakeover() { $('confirm').showModal(); }
-$('takeover').onclick = askTakeover;
-$('confirm-no').onclick = () => $('confirm').close();
-$('confirm-yes').onclick = async () => {
-  $('confirm').close();
+async function askTakeover() {
   const held = takeoverToken; takeoverToken = undefined;
   if (!held || held.stream !== state.stream) { notice('Try a tap on the screen first: the takeover follows a gesture the agent refused.'); return; }
   notice('Taking over…');
+  $('takeover').disabled = true;
   try { await call('screen_takeover', { stream: state.stream, token: held.token }); $('takeover').hidden = true; notice(''); }
   catch (error) { notice(error.message); }
-};
+  finally { $('takeover').disabled = false; }
+}
+$('takeover').onclick = askTakeover;
 
 // ---- Devices --------------------------------------------------------------------------------
 async function refreshDevices() {

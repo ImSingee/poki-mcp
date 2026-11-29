@@ -10,7 +10,8 @@ export const usage = `Usage: poki <command> [options]
 Commands:
   mcp       Run the Poki MCP stdio server. An MCP client starts this command.
               --state-dir DIR        State directory (POKI_MCP_STATE_DIR)
-              --approval-mode MODE   ask, host or allow (POKI_MCP_APPROVAL_MODE)
+              --approval-mode MODE   ask, host or allow (POKI_MCP_APPROVAL_MODE); unset, ask
+                                     when the client supports MCP elicitation, else host
               --tools PROFILE        default or all (POKI_MCP_TOOLS)
             A flag wins over its environment variable.
   doctor    Check which components this host has and lacks. Starts nothing.

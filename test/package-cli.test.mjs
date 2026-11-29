@@ -124,7 +124,10 @@ test('poki doctor passes with every required component and names the optional on
   for (const id of ['idevice-tools', 'ocr', ...required, 'state_dir', 'node', 'sharp']) assert.equal(checks[id].status, 'ok', id);
   assert.equal(checks.usbmuxd.status, 'optional-missing');
   assert.match(checks.usbmuxd.affects, /USB/);
-  if (process.platform === 'linux') for (const id of ['tesseract', 'zenity', 'pymobiledevice3']) assert.equal(checks[id].status, 'optional-missing', id);
+  if (process.platform === 'linux') for (const id of ['tesseract', 'pymobiledevice3']) assert.equal(checks[id].status, 'optional-missing', id);
+  // Poki shows no dialog on its host (approvals go through the MCP client), so nothing checks for one.
+  assert.equal(checks.zenity, undefined);
+  assert.ok(!report.checks.some(check => /zenity|dialog/i.test(JSON.stringify(check))), JSON.stringify(report.checks));
   if (process.platform === 'darwin') assert.equal(checks.xcode.status, 'optional-missing');
   for (const check of report.checks.filter(check => check.status !== 'ok')) assert.ok(check.hint && check.affects, check.id);
   assert.deepEqual(report.daemon, { running: false });
