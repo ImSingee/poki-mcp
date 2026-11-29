@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
 import { containsImage } from '../src/uti.mjs';
+import { usbInventory } from './support/usb-inventory.mjs';
 
 test('image pasteboard types are recognized without a host helper', () => {
   for (const type of ['public.png', 'public.jpeg', 'public.heic', 'public.tiff', 'com.compuserve.gif', 'org.webmproject.webp', 'public.camera-raw-image', 'public.svg-image', 'public.image']) {
@@ -26,7 +27,6 @@ test('get_clipboard on a physical iPhone does not need build/simulator off macOS
     await writeFile(join(dir, 'build/poki-native'), `#!/usr/bin/env node
 ${usbInventory}import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
-import { usbInventory } from './support/usb-inventory.mjs';
 if (process.argv[2] !== '--remote-server') process.exit(1);
 const server = createServer(socket => {
   socket.write(JSON.stringify({pid:process.pid})+'\\n');

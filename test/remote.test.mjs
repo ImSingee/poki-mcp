@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
+import { usbInventory } from './support/usb-inventory.mjs';
 
 test('Remote clipboard reads use the paired tunnel only after approval', async t => {
   const sample = 'https://example.invalid/article';
@@ -135,7 +136,6 @@ test('the daemon warms remote helpers at startup so the first device call does n
 ${usbInventory}import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { usbInventory } from './support/usb-inventory.mjs';
 if (process.argv[2] !== '--remote-server') process.exit(1);
 appendFileSync(process.env.FIXTURE_LOG, JSON.stringify({helper:'started'})+'\\n');
 writeFileSync(process.env.FIXTURE_STATE + '.pid', String(process.pid));

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
+import { usbInventory } from './support/usb-inventory.mjs';
 
 test('consecutive local MCP observations retain the native helper process', async t => {
   const f = await fixture(t, { beforeStart: async dir => {
@@ -10,7 +11,6 @@ test('consecutive local MCP observations retain the native helper process', asyn
 ${usbInventory}import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
 import { writeFileSync, readFileSync, appendFileSync } from 'node:fs';
-import { usbInventory } from './support/usb-inventory.mjs';
 const response = request => {
   appendFileSync(process.env.FIXTURE_LOG, JSON.stringify({op:request.op,pid:process.pid})+'\\n');
   const state = JSON.parse(readFileSync(process.env.FIXTURE_STATE));

@@ -4,13 +4,13 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { join, relative } from 'node:path';
-import { root, pokiNative } from './config.mjs';
+import { root, pokiNative, nativeBinaries } from './config.mjs';
 
 export const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const execute = promisify(execFile);
 // The bridge this installation runs: a source build, a package's prebuilt copy, or POKI_NATIVE.
 const bridge = pokiNative;
-const sourceBridge = join(root, 'build/poki-native');
+const sourceBridge = join(root, nativeBinaries['poki-native'].build);
 
 async function codeMarker() {
   const files = (await readdir(join(root, 'src'), { recursive: true }))
