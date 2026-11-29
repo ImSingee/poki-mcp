@@ -20,7 +20,7 @@ For LAN-only use, see [LAN addresses that change with DHCP](#lan-addresses-that-
    node bin/prepare-remote.mjs --wireless [HOST] [--port PORT] [--name HOST_NAME]
    ```
 
-   The computer advertises itself as a pairable host. On the iPhone, open Settings › Privacy & Security › Developer Mode, tap **Pair with HOST_NAME**, and enter the six-digit code printed by the command. `HOST_NAME` defaults to the computer hostname. When `HOST` is omitted, Poki saves the LAN address that paired. That address can change with DHCP, so on a LAN prefer the phone's advertised `.local` name as `HOST` (see [LAN addresses that change with DHCP](#lan-addresses-that-change-with-dhcp)); pass the iPhone's Tailscale address as `HOST` when the long-term route should use Tailscale. `PORT` is the iPhone's RemotePairing service port and defaults to `49152`.
+   The computer advertises itself as a pairable host. On the iPhone, open Settings › Privacy & Security › Developer Mode, tap **Pair with HOST_NAME**, and enter the six-digit code printed by the command. `HOST_NAME` defaults to `poki-mcp`. When `HOST` is omitted, Poki saves the LAN address that paired. That address can change with DHCP, so on a LAN prefer the phone's advertised `.local` name as `HOST` (see [LAN addresses that change with DHCP](#lan-addresses-that-change-with-dhcp)); pass the iPhone's Tailscale address as `HOST` when the long-term route should use Tailscale. `PORT` is the iPhone's RemotePairing service port and defaults to `49152`.
 
    The wireless pairing itself is LAN/mDNS-only. It does not cross Tailscale directly; pair on the LAN first, then use the Tailscale address in the saved configuration.
 

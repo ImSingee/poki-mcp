@@ -8,7 +8,7 @@
 // One job runs per host at a time: the Bonjour name and pairing listener exist once.
 import { randomBytes } from 'node:crypto';
 import { stateDir as defaultStateDir, pokiNative } from '../config.mjs';
-import { startPairHost, stagePairing, completeWirelessPairing, discardStaging, defaultHostName, advertisingInstruction } from './wireless.mjs';
+import { startPairHost, stagePairing, completeWirelessPairing, discardStaging, defaultHostName, sanitizeClientName, advertisingInstruction } from './wireless.mjs';
 import { ensureDeveloperImage } from './ddi.mjs';
 import { work } from '../work.mjs';
 import { nativeRequest as helperRequest, disconnectRemote } from '../remote.mjs';
@@ -37,6 +37,7 @@ const instructions = {
 };
 
 const deviceOf = job => job.device?.id ?? job.paired_device?.udid;
+const sessionHostName = owner => sanitizeClientName(owner?.clientName) ?? defaultHostName();
 
 export class PairingJobs {
   jobs = new Map();
@@ -58,9 +59,11 @@ export class PairingJobs {
     return job;
   }
   list() { this.prune(); return [...this.jobs.values()].map(view); }
-  host() {
+  // Without a running job: the name this session would advertise — its MCP client's own name,
+  // or poki-mcp when the client sent none.
+  host(owner) {
     const job = this.pairing();
-    return { name: job?.host_name ?? defaultHostName(), advertising: Boolean(job && ['advertising', 'pin'].includes(job.state)) };
+    return { name: job?.host_name ?? sessionHostName(owner), advertising: Boolean(job && ['advertising', 'pin'].includes(job.state)) };
   }
   // Starts a pairing, or returns the one already running on this host (there is one Bonjour name).
   // With `device` (a registered RemotePairing target), only prepares that phone again: a phone that
@@ -72,7 +75,7 @@ export class PairingJobs {
     const running = device ? this.preparing(device.id) : this.pairing();
     if (running) return { job: view(running), existing: true };
     const id = `pair-${randomBytes(6).toString('hex')}`;
-    const job = { id, state: 'starting', host_name: name || defaultHostName(), started_at: new Date(this.now()).toISOString(), started_ms: this.now(), expires_ms: this.now() + this.limitMs, history: [] };
+    const job = { id, state: 'starting', host_name: name || sessionHostName(owner), started_at: new Date(this.now()).toISOString(), started_ms: this.now(), expires_ms: this.now() + this.limitMs, history: [] };
     if (device) Object.assign(job, { kind: 'prepare', device: { id: device.id, name: device.name } });
     // Not part of view(): a session object stays inside the service.
     Object.defineProperty(job, 'owner', { value: owner, enumerable: false });
