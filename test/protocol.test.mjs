@@ -75,13 +75,13 @@ test('stdio reaches the authenticated local MCP service and rejects an absent de
           'scroll_to', 'terminate_app', 'pinch', 'list_apps', 'get_clipboard',
           'pair_device', 'pairing_status', 'pairing_cancel', 'unpair_device',
           'show_screen', 'screen_open', 'screen_read', 'screen_close', 'screen_keyframe', 'screen_input', 'screen_takeover', 'screen_rtc_config', 'screen_rtc_offer',
-          'screen_passcode_set', 'screen_passcode_clear',
+          'save_passcode', 'passcode_set', 'passcode_clear',
         ].sort());
         const status = await transportClient.callTool({ name: 'poki_mcp_status', arguments: {} });
         assert.ok(!status.isError);
         const statusValue = JSON.parse(status.content[0].text);
         assert.equal(typeof statusValue.devices, 'number');
-        assert.equal(statusValue.total_tools, 78);
+        assert.equal(statusValue.total_tools, 79);
         assert.equal(statusValue.implementation, 'Poki MCP 0.2.0');
         assert.equal(statusValue.commit, 'unknown', 'A packaged copy outside Git must report unknown');
         assert.equal(statusValue.native_build, (await stat(join(f.dir, 'build/poki-native'))).mtime.toISOString());
@@ -90,7 +90,7 @@ test('stdio reaches the authenticated local MCP service and rejects an absent de
     } finally { await httpClient.close(); }
     const fullClient = await f.connect('all');
     const full = await fullClient.listTools();
-    assert.equal(full.tools.length, 78);
+    assert.equal(full.tools.length, 79);
     for (const tool of (await client.listTools()).tools) {
       assert.deepEqual(tool, full.tools.find(candidate => candidate.name === tool.name));
     }
@@ -160,7 +160,7 @@ test('an all-profile HTTP service still lets each stdio client choose its own li
     requestInit: { headers: { Authorization: `Bearer ${endpoint.token}`, 'x-poki-mcp-session': 'all-profile-contract' } },
   }));
   const full = await httpClient.listTools();
-  assert.equal(full.tools.length, 78);
+  assert.equal(full.tools.length, 79);
   assert.deepEqual(await f.a.listTools(), full);
   const defaultClient = await f.connect('');
   assert.equal((await defaultClient.listTools()).tools.length, 44);
