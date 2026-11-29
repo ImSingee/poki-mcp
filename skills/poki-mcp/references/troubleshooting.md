@@ -120,7 +120,7 @@ Every device tool takes `device`; there is no selected device.
 
 **When user action is required**
 
-- **Locked phone.** If `list_devices` reports `passcode_saved: true`, bring up the passcode entry and call `enter_passcode` once, as the skill's locked-iPhone section describes. Otherwise ask the user to unlock the iPhone manually or to save the passcode in the screen panel. Never ask for the passcode in chat or type it yourself.
+- **Locked phone.** If `list_devices` reports `passcode_saved: true`, bring up the passcode entry and call `enter_passcode` once, as the skill's locked-iPhone section describes. Otherwise call `save_passcode` so the user can save the passcode in the passcode view (or on the Poki computer with `poki passcode set`), or ask them to unlock the iPhone manually. Never ask for the passcode in chat or type it yourself.
 - **Declined approval.** Nothing ran. Ask the user whether to try again before resending the gated step. When the client does not support elicitation, ask the user in the conversation instead of calling `request_human_action`.
 
 Done when the task succeeds on a fresh screen read, or when you have confirmed the failure requires user action.

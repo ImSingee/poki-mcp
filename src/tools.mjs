@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { version } from './build-info.mjs';
 import { views, toolMeta, readView, RESOURCE_MIME_TYPE } from './views/index.mjs';
 import { screenTools, screenDefinitions } from './stream/catalog.mjs';
+import { passcodeTools, passcodeDefinitions, passcodeHints } from './passcode-catalog.mjs';
 
 const catalog = JSON.parse(readFileSync(new URL('./data/tools.json', import.meta.url), 'utf8'));
 const defaultTools = new Set([
@@ -109,7 +110,7 @@ const extra = [
   ['pair_device', 'Pair a new iPhone with this computer over Wi-Fi (iOS 27 or newer, same local network; no USB cable). Returns at once with a pairing job: the iPhone then shows "Pair with <name>" in Settings › Privacy & Security › Developer Mode, and a PIN appears in pairing_status for the person to type on the iPhone. After pairing, Poki installs the developer disk image over Wi-Fi, which input needs. Only one pairing runs at a time; a second call returns the running job. Clients with MCP Apps show a pairing view; otherwise relay the instruction and PIN from pairing_status to the person.', z.object({ name: z.string().trim().min(1).max(40).optional().describe('The name the iPhone shows for this computer. Defaults to the MCP client\'s name from its initialize clientInfo, for example claude-code; poki-mcp when it sends none.'), device: z.string().min(1).optional().describe('An iPhone already paired over Wi-Fi: skip pairing and only install its developer disk image again (use it when list_devices reports display_service false for that device).') }), false],
   ['pairing_status', 'Report a pairing job from pair_device: its state (starting, advertising, pin, paired, registering, mounting_ddi, ready, failed, cancelled), the PIN to type on the iPhone while the state is pin, the paired device id once known, and for a failure its reason and the action to take. Poll it about every two seconds until terminal is true.', z.object({ job: z.string().min(1).describe('The job id pair_device returned.') }), true],
   ['pairing_cancel', 'Cancel a pairing job (for the pairing view). The iPhone stops offering this computer. A pairing the iPhone had already accepted is removed again, except for a phone registered before the job, which stays registered; the result\'s note says which happened, and when the removal failed, how to clean it up.', z.object({ job: z.string().min(1) }), false],
-  ['enter_passcode', 'Type the passcode the person saved for this iPhone in the screen panel into its lock screen\'s passcode entry. Use it only when the iPhone is locked and passcode_saved in list_devices is true. First bring up the passcode entry yourself (wake the iPhone with press_button, then swipe up or tap as needed), then call enter_passcode right away without typing anything yourself: digits already on the keypad cannot be seen and would make the attempt wrong. It types only when the lock screen\'s passcode entry is confirmed in front and its passcode field shows no text; otherwise, or without a saved passcode, nothing is entered. Afterward check the screen for the result; never retry automatically.', z.object({ device }), false],
+  ['enter_passcode', 'Type the passcode the person saved for this iPhone (in the passcode view, save_passcode) into its lock screen\'s passcode entry. Use it only when the iPhone is locked and passcode_saved in list_devices is true. First bring up the passcode entry yourself (wake the iPhone with press_button, then swipe up or tap as needed), then call enter_passcode right away without typing anything yourself: digits already on the keypad cannot be seen and would make the attempt wrong. It types only when the lock screen\'s passcode entry is confirmed in front and its passcode field shows no text; otherwise, or without a saved passcode, nothing is entered. Afterward check the screen for the result; never retry automatically.', z.object({ device }), false],
   ['unpair_device', 'Remove a wirelessly paired (RemotePairing) iPhone from this computer: stops its pairing job, ends every session\'s work and leases on it, closes its connection and helper, and deletes its saved pairing. It disappears from list_devices at once. USB pairing is not changed. The reply says how to remove this computer on the iPhone too.', z.object({ device }), false],
 ];
 // Pairing tools act on this computer's pairing state, not inside a device's queue (see unqueuedTools).
@@ -118,6 +119,10 @@ for (const definition of extra) { definitions.push(definition); if (!pairingTool
 // The live screen (src/stream): show_screen for the model, the screen_* tools for the screen view.
 for (const definition of screenDefinitions) definitions.push(definition);
 export { screenTools };
+// The passcode view (passcode-tools.mjs): save_passcode for the model, passcode_set and
+// passcode_clear for the view.
+for (const definition of passcodeDefinitions) definitions.push(definition);
+export { passcodeTools };
 
 // The computer-use profile (POKI_TOOL_PROFILE=cua, cua.mjs): look and do, plus device and status tools.
 for (const [name, description, schema, readOnlyHint] of cua.definitions) { definitions.push([name, description, z.fromJSONSchema(schema), readOnlyHint]); stepSchemas.set(name, () => z.fromJSONSchema(withoutDevice(schema))); }
@@ -142,13 +147,14 @@ const pairingHints = {
   screen_input: { title: 'Touch the iPhone screen', destructiveHint: true, idempotentHint: false, openWorldHint: false },
   screen_takeover: { title: 'Take over the iPhone', destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
-const annotationsOf = (name, readOnlyHint) => ({ readOnlyHint, ...approvalHints[name], ...pairingHints[name] });
+const annotationsOf = (name, readOnlyHint) => ({ readOnlyHint, ...approvalHints[name], ...pairingHints[name], ...passcodeHints[name] });
 const metaOf = name => toolMeta[name] ? { _meta: toolMeta[name] } : {};
 const profile = (env = process.env) => env.POKI_TOOL_PROFILE ?? 'default';
 // The pairing tools are listed in every profile: a view calls pairing_cancel, and hosts show each
 // tool only to whom its ui.visibility names.
-// So are the screen tools: show_screen for the agent, the others for the screen view.
-const listedFor = name => new Set([...(name === 'cua' ? cua.tools : defaultTools), ...pairingTools, ...screenTools]);
+// So are the screen tools: show_screen for the agent, the others for the screen view, and the
+// passcode tools: save_passcode for the agent, the others for the passcode view.
+const listedFor = name => new Set([...(name === 'cua' ? cua.tools : defaultTools), ...pairingTools, ...screenTools, ...passcodeTools]);
 
 export function createServer(call) {
   const computerUse = profile() === 'cua', listed = listedFor(profile());

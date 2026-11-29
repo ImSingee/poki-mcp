@@ -26,7 +26,15 @@ test('tools/list carries MCP Apps _meta and lists app-only tools; the shim serve
   for (const name of ['screen_open', 'screen_read', 'screen_close', 'screen_keyframe', 'screen_input', 'screen_takeover', 'screen_rtc_config', 'screen_rtc_offer']) assert.deepEqual(byName[name]._meta.ui.visibility, ['app'], name);
 
   const { resources } = await f.a.listResources();
-  assert.deepEqual(resources.map(r => [r.uri, r.mimeType]), [['ui://poki/pairing', RESOURCE_MIME_TYPE], ['ui://poki/screen', RESOURCE_MIME_TYPE]]);
+  assert.deepEqual(resources.map(r => [r.uri, r.mimeType]), [['ui://poki/pairing', RESOURCE_MIME_TYPE], ['ui://poki/screen', RESOURCE_MIME_TYPE], ['ui://poki/passcode', RESOURCE_MIME_TYPE]]);
+  // The passcode view: inline, like the pairing view, opened by save_passcode; its tools are its own.
+  assert.deepEqual(byName.save_passcode._meta.ui, { resourceUri: 'ui://poki/passcode', visibility: ['model', 'app'] });
+  assert.deepEqual(byName.save_passcode._meta['lobehub/ui'], { preferredModelDisplayMode: 'inline' });
+  for (const name of ['passcode_set', 'passcode_clear']) assert.deepEqual(byName[name]._meta.ui.visibility, ['app'], name);
+  const passcode = (await f.a.readResource({ uri: 'ui://poki/passcode' })).contents[0];
+  assert.match(passcode.text, /globalThis\.PokiExtApps=/, 'the passcode view carries the inlined ext-apps bundle');
+  assert.equal(passcode._meta.ui.prefersBorder, true);
+  assert.deepEqual(passcode._meta.ui.csp, { connectDomains: [], resourceDomains: [] });
   const screen = (await f.a.readResource({ uri: 'ui://poki/screen' })).contents[0];
   assert.match(screen.text, /globalThis\.PokiExtApps=/, 'the screen view carries the inlined ext-apps bundle');
   const read = await f.a.readResource({ uri: 'ui://poki/pairing' });

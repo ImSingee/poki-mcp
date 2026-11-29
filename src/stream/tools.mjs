@@ -7,7 +7,6 @@ import { randomBytes } from 'node:crypto';
 import { iceServers, answer } from './rtc.mjs';
 import { nativeRequest } from '../remote.mjs';
 import { work } from '../work.mjs';
-import { savePasscode, removePasscode, hasPasscode, validPasscode } from '../passcodes.mjs';
 export { screenTools, screenDefinitions, screenToolMeta, INPUT_WAIT_MS, TAKEOVER_TTL_SECONDS, TAKEOVER_TOKEN_MS } from './catalog.mjs';
 import { INPUT_WAIT_MS, TAKEOVER_TTL_SECONDS, TAKEOVER_TOKEN_MS, screenDefinitions } from './catalog.mjs';
 
@@ -193,7 +192,7 @@ export async function runScreenTool(session, name, args, { resolve, signal, scre
     if (target.kind !== 'physical' || target.wda) return failure('The live screen is available for iPhones only.');
     try {
       const viewer = await screens.open(target, { codecs: args.codecs, signal, reconnect: args.reconnect === true });
-      return result({ ...viewer.describe(), passcode_saved: await hasPasscode(target.id), rtc: (await weriftAvailable()) && process.env.POKI_SCREEN_RTC !== '0' });
+      return result({ ...viewer.describe(), rtc: (await weriftAvailable()) && process.env.POKI_SCREEN_RTC !== '0' });
     } catch (error) { return failure(error.message, error.reason ? { reason: error.reason } : {}); }
   }
   let viewer;
@@ -208,18 +207,6 @@ export async function runScreenTool(session, name, args, { resolve, signal, scre
     case 'screen_keyframe': viewer.flow.resync(); return result({ requested: viewer.hub.requestKeyframe(viewer.codec) });
     case 'screen_input': return screenInput(session, viewer, args, { signal, native });
     case 'screen_takeover': return takeOver(session, viewer, { token: args.token, approve });
-    case 'screen_passcode_set': {
-      if (!validPasscode(args.passcode)) return failure('A passcode is 4 to 128 printable ASCII characters. Nothing was saved.', { reason: 'invalid_passcode' });
-      // The error names a file system failure, never the passcode.
-      try { await savePasscode(viewer.device, args.passcode); }
-      catch (error) { return failure(`${error.message} Nothing was saved.`, { reason: 'save_failed' }); }
-      return result({ saved: true }, 'Passcode saved.');
-    }
-    case 'screen_passcode_clear': {
-      try { await removePasscode(viewer.device); }
-      catch (error) { return failure(`${error.message} It is still saved.`, { reason: 'remove_failed', saved: await hasPasscode(viewer.device) }); }
-      return result({ saved: false }, 'Passcode removed.');
-    }
     case 'screen_rtc_config': {
       const enabled = (await weriftAvailable()) && process.env.POKI_SCREEN_RTC !== '0';
       return result({ enabled, ...(enabled ? { ice_servers: iceServers(process.env, Date.now(), { label: `poki-${viewer.id.slice(0, 8)}` }) } : {}) });

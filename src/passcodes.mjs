@@ -1,4 +1,4 @@
-// The iPhone passcodes a person saves in the screen panel: one plain-text file per device at
+// The iPhone passcodes a person saves in the passcode view (or with poki passcode set): one plain-text file per device at
 // <state>/passcodes/<device id>, written atomically. Saving one is the authorization for
 // enter_passcode to type it on the lock screen later, so no approval asks again. Linux is the
 // main target, so there is no keychain: the file is plain text, mode 0600 in a 0700 directory.
@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { stateDir as defaultStateDir } from './config.mjs';
 import { validId } from './pairing/registry.mjs';
 
-export const noPasscodeMessage = 'No passcode is saved for this iPhone, so nothing was entered. Ask the person to save one in the screen panel (show_screen), or to unlock the iPhone themselves.';
+export const noPasscodeMessage = 'No passcode is saved for this iPhone, so nothing was entered. Call save_passcode so the person can save one in the passcode view, or ask them to unlock the iPhone themselves.';
 
 export const validPasscode = passcode => typeof passcode === 'string' && /^[ -~]{4,128}$/.test(passcode);
 

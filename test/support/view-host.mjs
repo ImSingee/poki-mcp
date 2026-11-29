@@ -4,7 +4,7 @@
 // allow-same-origin (origin null, as in LobeHub), and every resources/read and tools/call sent to a
 // real Poki stdio server (src/stdio.mjs) through MCP.
 //
-//   node test/support/view-host.mjs [--port 4790] [--stub [--two-phones]] [--view pairing|screen]
+//   node test/support/view-host.mjs [--port 4790] [--stub [--two-phones]] [--view pairing|screen|passcode]
 //   GET /calls lists every tools/call with its time, its source (agent, view, direct) and the job state.
 //   With --stub --view screen, "iPhone screen goes still" stops the stand-in's frames on a live
 //   session (no status), "iPhone stream drops" takes the stand-in phone's media session down
@@ -17,6 +17,8 @@
 // without an iPhone: the page's "iPhone accepts the PIN" button plays the phone's part.
 // --view screen opens the screen panel (show_screen) instead; with --stub the paired iPhone sends
 // the sample stream in native/bridge/tests/fixtures, and its taps are logged to commands.jsonl.
+// --view passcode opens the passcode view (save_passcode); with --stub it is opened for Lab iPhone,
+// and a passcode saved there lands in the stub copy's state/passcodes/.
 // --two-phones (with --stub) pairs a second iPhone, Desk iPhone, for choosing another phone in a view.
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -31,8 +33,9 @@ import { root } from '../../src/config.mjs';
 import { pairingNative } from './pairing-native.mjs';
 
 const { values: options } = parseArgs({ options: { port: { type: 'string', default: '4790' }, stub: { type: 'boolean', default: false }, view: { type: 'string', default: 'pairing' }, 'two-phones': { type: 'boolean', default: false } } });
-const shown = { pairing: { uri: 'ui://poki/pairing', tool: 'pair_device', args: {}, displayMode: 'inline' }, screen: { uri: 'ui://poki/screen', tool: 'show_screen', args: options.stub ? { device: 'lab-iphone' } : {}, displayMode: 'fullscreen' } }[options.view];
-if (!shown) throw new Error('--view is pairing or screen.');
+const shown = { pairing: { uri: 'ui://poki/pairing', tool: 'pair_device', args: {}, displayMode: 'inline' }, screen: { uri: 'ui://poki/screen', tool: 'show_screen', args: options.stub ? { device: 'lab-iphone' } : {}, displayMode: 'fullscreen' },
+  passcode: { uri: 'ui://poki/passcode', tool: 'save_passcode', args: options.stub ? { device: 'lab-iphone' } : {}, displayMode: 'inline' } }[options.view];
+if (!shown) throw new Error('--view is pairing, screen or passcode.');
 
 let pokiRoot = root, env = { ...process.env }, stubDir;
 if (options.stub) {
@@ -125,7 +128,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
     bridge = new MockHost.AppBridge(null, { name: 'poki-view-host', version: '1' }, { serverTools: {} }, { hostContext: { theme, displayMode: ${JSON.stringify(shown.displayMode)}, platform: 'web', ...(${JSON.stringify(shown.displayMode)} === 'fullscreen' ? { containerDimensions: { height: 900, width: Number(document.getElementById('width').value) } } : {}) } });
     bridge.oncalltool = async params => { log('view → ' + params.name + ' ' + JSON.stringify(redacted(params.arguments ?? {}))); return post('/call', { ...params, source: 'view' }); };
     bridge.onsizechange = ({ height }) => { if (height) frame.style.height = height + 'px'; };
-    bridge.oninitialized = () => { if (lastResult) bridge.sendToolResult(lastResult); };
+    bridge.oninitialized = () => { if (lastResult) { bridge.sendToolInput({ arguments: ${JSON.stringify(shown.args)} }); bridge.sendToolResult(lastResult); } };
     await bridge.connect(new MockHost.PostMessageTransport(frame.contentWindow, frame.contentWindow));
     document.getElementById('remount').disabled = document.getElementById('unmount').disabled = document.getElementById('hide').disabled = false;
   }

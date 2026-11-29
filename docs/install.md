@@ -27,7 +27,7 @@ Without installing it, `npx -y https://pkg.pr.new/ImSingee/poki-mcp@master docto
 
 It exits 1 when a required component is missing, otherwise 0. A tool that needs a missing program says so and points to `poki doctor`.
 
-Register the stdio server with your client. `poki mcp` takes `--state-dir DIR`, `--approval-mode ask|host|allow` and `--tools default|all`, which set `POKI_MCP_STATE_DIR`, `POKI_MCP_APPROVAL_MODE` and `POKI_MCP_TOOLS`; a flag wins over its variable. `poki-mcp`, the command `npx` runs, is `poki mcp` unless its first argument is `doctor`, `update` or `help`.
+Register the stdio server with your client. `poki mcp` takes `--state-dir DIR`, `--approval-mode ask|host|allow` and `--tools default|all`, which set `POKI_MCP_STATE_DIR`, `POKI_MCP_APPROVAL_MODE` and `POKI_MCP_TOOLS`; a flag wins over its variable. `poki-mcp`, the command `npx` runs, is `poki mcp` unless its first argument is itself a command (`mcp`, `doctor`, `update`, `passcode` or `help`).
 
 ```sh
 claude mcp add --scope user poki-mcp -- poki mcp

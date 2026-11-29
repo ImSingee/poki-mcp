@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPhone passcode</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #17181a));
+    --bg-2: var(--color-background-secondary, light-dark(#f4f5f7, #212327));
+    --text: var(--color-text-primary, light-dark(#17181a, #ececee));
+    --text-2: var(--color-text-secondary, light-dark(#5b5f66, #a3a7ae));
+    --border: var(--color-border-primary, light-dark(#e3e5e8, #34373c));
+    --accent: var(--color-text-info, light-dark(#1f6feb, #5ea0ff));
+    --ok: var(--color-text-success, light-dark(#1a7f37, #4ac26b));
+    --danger: var(--color-text-danger, light-dark(#cf222e, #ff7b72));
+    --danger-bg: var(--color-background-danger, light-dark(#ffebe9, #3b1d1f));
+    --radius: var(--border-radius-md, 10px);
+    --radius-sm: var(--border-radius-sm, 6px);
+    --font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.45 var(--font); color: var(--text); }
+  main { padding: 14px 16px 16px; display: grid; gap: 12px; max-width: 640px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  p { margin: 0; }
+  .muted { color: var(--text-2); }
+  .note { font-size: 12px; color: var(--text-2); }
+  .card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--bg); display: grid; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  button, input { font: inherit; border-radius: var(--radius-sm); border: 1px solid var(--border); color: var(--text); min-height: 32px; }
+  button { font-weight: 500; background: var(--bg-2); padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--text-2); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: light-dark(#fff, #0b1220); }
+  button.danger { color: var(--danger); }
+  button.danger.confirm { background: var(--danger); border-color: var(--danger); color: light-dark(#fff, #1a0b0b); }
+  input { background: var(--bg); padding: 5px 10px; flex: 1 1 160px; min-width: 0; font-family: var(--mono); letter-spacing: .1em; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .alert { border-radius: var(--radius-sm); padding: 8px 10px; background: var(--danger-bg); color: var(--danger); }
+  .devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .device { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; cursor: pointer; }
+  .device:has(input:checked) { border-color: var(--accent); }
+  .device input { flex: none; min-height: 0; margin: 0; accent-color: var(--accent); }
+  .device .info { display: grid; gap: 2px; min-width: 0; flex: 1 1 180px; }
+  .device .name { font-weight: 600; overflow-wrap: anywhere; }
+  .device .info code { justify-self: start; }
+  code { font: 12px var(--mono); background: var(--bg-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  .empty { color: var(--text-2); font-size: 13px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 380px) {
+    main { padding: 12px; }
+    #set button, #saved button, #confirm button { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>iPhone passcode</h1>
+  <p class="note" id="about">Saved in plain text on the Poki computer and never shown again; it lets the agent unlock the iPhone with enter_passcode.</p>
+  <div class="alert" id="error" role="alert" hidden></div>
+  <ul class="devices" id="devices" role="radiogroup" aria-label="iPhone"><li class="empty">Loading…</li></ul>
+  <section class="card" id="panel" hidden aria-labelledby="panel-name">
+    <div class="row"><strong id="panel-name"></strong></div>
+    <form class="row" id="set" autocomplete="off">
+      <input id="passcode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder="Passcode" aria-label="iPhone passcode">
+      <button id="save" class="primary" type="submit">Save</button>
+    </form>
+    <div class="row" id="saved" hidden>
+      <span class="status"><span class="dot ok" aria-hidden="true"></span>Passcode saved</span><span class="spacer"></span>
+      <button id="remove" class="danger" type="button">Remove</button>
+    </div>
+    <div class="row" id="confirm" hidden>
+      <span>Remove the saved passcode? The agent can then no longer unlock this iPhone.</span><span class="spacer"></span>
+      <button id="keep" type="button">Keep</button><button id="remove-yes" class="danger confirm" type="button">Remove passcode</button>
+    </div>
+  </section>
+  <p class="note" id="done" role="status" aria-live="polite"></p>
+</main>
+<!-- poki:ext-apps -->
+<script type="module">
+const { App, PostMessageTransport, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } = globalThis.PokiExtApps;
+const $ = id => document.getElementById(id);
+const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// devices: the iPhones from list_devices, each with passcode_saved. device: the chosen one.
+// preferred: the iPhone the view was opened for (save_passcode's device), chosen once it is listed,
+// unless the person chose another first. busy: the iPhone a save or removal is pending for.
+// A passcode is never kept here: it is read from the input when Save is pressed, and the input clears.
+const state = { devices: [], device: undefined, preferred: undefined, picked: false, busy: undefined, confirm: false, loaded: false, canCall: true };
+const validPasscode = value => /^[ -~]{4,128}$/.test(value);
+
+const app = new App({ name: 'poki-passcode', version: '1.0.0' }, {}, { autoResize: true });
+
+function applyContext(context) {
+  if (!context) return;
+  if (context.theme) applyDocumentTheme(context.theme);
+  if (context.styles?.variables) applyHostStyleVariables(context.styles.variables);
+  if (context.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);
+  const inset = context.safeAreaInsets;
+  if (inset) document.querySelector('main').style.padding = `${14 + (inset.top ?? 0)}px ${16 + (inset.right ?? 0)}px ${16 + (inset.bottom ?? 0)}px ${16 + (inset.left ?? 0)}px`;
+}
+
+// A tool result's data: structuredContent, or the JSON in its last text block.
+function data(result) {
+  if (result?.structuredContent) return result.structuredContent;
+  const texts = (result?.content ?? []).filter(block => block.type === 'text').map(block => block.text);
+  for (const text of texts.reverse()) { try { return JSON.parse(text); } catch {} }
+  return undefined;
+}
+async function call(name, args = {}) {
+  const result = await app.callServerTool({ name, arguments: args });
+  if (result.isError) throw new Error((result.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n') || `${name} failed`);
+  return data(result);
+}
+function showError(error) {
+  const box = $('error');
+  box.hidden = !error;
+  box.textContent = error ? (error.message ?? String(error)) : '';
+}
+const say = text => { $('done').textContent = text ?? ''; };
+
+// Another iPhone, by the person or by the tool result: what was typed for the last one goes.
+function choose(id) {
+  if (id === state.device) return;
+  state.device = id;
+  state.confirm = false;
+  $('passcode').value = '';
+  say('');
+  render();
+}
+function prefer(id) {
+  if (typeof id !== 'string' || !id) return;
+  state.preferred = id;
+  if (!state.picked && state.devices.some(d => d.id === id)) choose(id);
+}
+
+async function refreshDevices() {
+  try {
+    const listed = await call('list_devices');
+    // Only an iPhone has a passcode Poki can type: no simulator, no WebDriverAgent address.
+    state.devices = (listed?.devices ?? []).filter(d => d.kind === 'physical' && !d.wda);
+    showError();
+  } catch (error) {
+    if (/Method not found|not supported|-32601/i.test(error.message)) state.canCall = false;
+    else showError(error);
+  }
+  state.loaded = true;
+  const ids = state.devices.map(d => d.id);
+  if (state.preferred && !state.picked && ids.includes(state.preferred)) choose(state.preferred);
+  else if (!ids.includes(state.device)) choose(ids[0]);
+  render();
+}
+
+function render() {
+  const list = $('devices');
+  if (!state.loaded) return;
+  const panel = $('panel');
+  if (!state.canCall) {
+    list.innerHTML = '<li class="empty">This app cannot call Poki tools here. Save the passcode on the Poki computer with <code>poki passcode set</code>.</li>';
+    panel.hidden = true;
+    return;
+  }
+  if (!state.devices.length) {
+    list.innerHTML = '<li class="empty">No iPhone is connected to the Poki computer.</li>';
+    panel.hidden = true;
+    return;
+  }
+  list.innerHTML = state.devices.map(device => `<li><label class="device"><input type="radio" name="device" value="${escape(device.id)}"${device.id === state.device ? ' checked' : ''}>
+    <span class="info"><span class="name">${escape(device.name && device.name !== device.id ? device.name : 'iPhone')}</span><code>${escape(device.id)}</code></span>
+    <span class="status" data-saved="${device.passcode_saved ? 'true' : 'false'}"><span class="dot ${device.passcode_saved ? 'ok' : ''}" aria-hidden="true"></span>${device.passcode_saved ? 'Passcode saved' : 'No passcode saved'}</span></label></li>`).join('');
+  for (const radio of list.querySelectorAll('input[name="device"]')) radio.onchange = () => { state.picked = true; choose(radio.value); };
+  if (state.preferred && !state.devices.some(d => d.id === state.preferred) && !state.picked) say(`${state.preferred} is not connected to the Poki computer.`);
+  const device = state.devices.find(d => d.id === state.device);
+  panel.hidden = !device;
+  if (!device) return;
+  const saved = Boolean(device.passcode_saved), busy = state.busy === device.id;
+  $('panel-name').textContent = device.name && device.name !== device.id ? device.name : device.id;
+  $('set').hidden = saved;
+  $('saved').hidden = !saved || state.confirm;
+  $('confirm').hidden = !saved || !state.confirm;
+  $('save').disabled = $('remove').disabled = $('remove-yes').disabled = busy;
+}
+
+// A save or removal answers for the iPhone it was made for: the person may choose another while
+// it is pending, and that one must not change.
+async function change(device, name, args) {
+  state.busy = device; render();
+  try { await call(name, { device, ...args }); showError(); return true; }
+  catch (error) { showError(error); return false; }
+  finally { if (state.busy === device) state.busy = undefined; render(); }
+}
+function mark(device, saved) {
+  const entry = state.devices.find(d => d.id === device);
+  if (entry) entry.passcode_saved = saved;
+}
+
+$('set').onsubmit = async event => {
+  event.preventDefault();
+  const device = state.device, input = $('passcode');
+  if (!device || state.busy === device) return;
+  if (!validPasscode(input.value)) { showError(new Error('A passcode is 4 to 128 printable ASCII characters.')); input.focus(); return; }
+  const passcode = input.value;
+  if (!await change(device, 'passcode_set', { passcode })) return;
+  // Cleared once saved; a switch to another iPhone while it was pending cleared it already.
+  if (state.device === device) input.value = '';
+  mark(device, true);
+  if (state.device === device) say('Passcode saved. The agent can unlock this iPhone with enter_passcode.');
+  render();
+};
+$('remove').onclick = () => { state.confirm = true; say(''); render(); $('remove-yes').focus(); };
+$('keep').onclick = () => { state.confirm = false; render(); $('remove').focus(); };
+$('remove-yes').onclick = async () => {
+  const device = state.device;
+  if (!device || state.busy === device) return;
+  if (!await change(device, 'passcode_clear', {})) return;
+  mark(device, false);
+  if (state.device === device) { state.confirm = false; say('Passcode removed.'); }
+  render();
+};
+
+// Registered before connect: the host sends the call's arguments and result right after
+// initialization, and again whenever it mounts this view anew.
+app.ontoolinput = params => prefer(params?.arguments?.device);
+app.ontoolresult = params => prefer(data(params)?.device);
+app.onhostcontextchanged = applyContext;
+app.onteardown = async () => { $('passcode').value = ''; return {}; };
+// Back in view: a passcode saved elsewhere (poki passcode set, another view) shows here.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.canCall && state.loaded) void refreshDevices(); });
+
+try {
+  await app.connect(new PostMessageTransport(window.parent, window.parent));
+  applyContext(app.getHostContext());
+  if (!app.getHostCapabilities()?.serverTools) state.canCall = false;
+} catch (error) {
+  state.canCall = false;
+  showError(new Error(`Could not connect to the host: ${error.message}`));
+}
+if (state.canCall) await refreshDevices();
+else { state.loaded = true; render(); }
+</script>
+</body>
+</html>
