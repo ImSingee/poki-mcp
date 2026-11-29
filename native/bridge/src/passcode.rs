@@ -246,17 +246,27 @@ pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> 
             let value = text(e, "value");
             let empty = value.is_empty() || value == text(e, "placeholder");
             let focused = e.get("focused").and_then(Json::as_bool) == Some(true);
-            fields.push((i, empty, focused, passcode_field_label(label)));
+            fields.push((
+                i,
+                empty,
+                focused,
+                passcode_field_label(label),
+                role == "SecureTextField",
+            ));
         }
     }
     if prompts.is_empty() {
         return Err("the lock screen's passcode entry is not shown");
     }
     let with_prompt = |i: usize| prompts.iter().any(|&prompt| share_container(i, prompt));
+    let cover_prompt = prompts.iter().any(|&i| direct_child(i));
     let passcode_fields: Vec<(usize, bool, bool)> = fields
         .iter()
-        .filter_map(|&(i, empty, focused, known_label)| {
-            (known_label || with_prompt(i)).then_some((i, empty, focused))
+        .filter_map(|&(i, empty, focused, known_label, secure)| {
+            (known_label
+                || (secure && with_prompt(i))
+                || (!secure && cover_prompt && direct_child(i) && with_prompt(i)))
+            .then_some((i, empty, focused))
         })
         .collect();
     if passcode_fields.iter().any(|&(_, empty, _)| !empty) {
@@ -515,6 +525,19 @@ mod tests {
         // titles the keypad entry uses.
         cover["elements"][1]["label"] = json!("Swipe up to use Face ID or enter passcode");
         assert_eq!(passcode_entry(&cover).unwrap().entry, Entry::EmptyField);
+    }
+
+    #[test]
+    fn a_notification_quick_reply_mentioning_passcode_is_not_passcode_entry() {
+        let reply = json!({
+            "role": "TextField", "label": "Reply", "value": "", "focused": true,
+            "frame": {"x": 50, "y": 250, "width": 300, "height": 40}
+        });
+        let mut parts = banner(reply);
+        parts[1]["label"] = json!("Does your passcode still work?");
+        let mut fake = tree(SPRINGBOARD, parts);
+        fake["elements"][2]["label"] = json!("Face ID");
+        assert!(passcode_entry(&fake).is_err());
     }
 
     #[test]
