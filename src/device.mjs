@@ -90,18 +90,16 @@ const names = (device, query) => device.id === query || device.name.toLocaleLowe
 // to two devices can run at once without sharing any of it. Cross-session invalidation goes through
 // coordinator.revision(id).
 export class DeviceContext {
-  frame; size; seen; structureViewport; batchViewportVerified = false; elements = []; elementsAt = 0; lastInputAt = -Infinity; lastInputCompletedAt; inBatch = false; inputGroupDepth = 0;
+  frame; size; seen; structureViewport; batchViewportVerified = false; elements = []; elementsAt = 0; lastInputAt = -Infinity; lastInputCompletedAt; inBatch = false;
   scales = new Map(); multiplePanels = new Map(); readCosts = new Map(); physicalInputs = new Map(); nextRef = 0;
   // id is undefined only for the context that creates a new simulator, which has no device yet.
   constructor(session = new Session(), id) {
     this.session = session; this.coordinator = session.coordinator; this.id = id;
     if (id !== undefined) session.contexts.set(id, this);
   }
-  beginInputGroup() { this.inputGroupDepth++; }
-  async endInputGroup() {
-    this.inputGroupDepth = Math.max(0, this.inputGroupDepth - 1);
-    if (this.inputGroupDepth === 0) await this.releaseInputs();
-  }
+  // Ends the phone's input session at once, where its helper would otherwise hold it for the next
+  // call (native/bridge/src/remote.rs INPUT_MEDIA_HOLD): when the session's work on the device ends
+  // (cleanup) and before a recording starts or resumes (recording.mjs).
   async releaseInputs(onlyDevices) {
     const targets = [...this.physicalInputs.values()].filter(target => !onlyDevices || onlyDevices.has(target.id));
     for (const target of targets) this.physicalInputs.delete(target.id);
@@ -287,12 +285,28 @@ export class DeviceContext {
     const observation = this.observation(frame);
     return { observation, source, width: frame.width, height: frame.height, units: 'points', foreground, elements: this.elements, total: count, truncated: count > this.elements.length, ...(source === 'ocr' && nativeError ? { fallback_reason: nativeError } : {}) };
   }
+  // A read this call has taken with no input since still shows the screen, so an interaction that
+  // reads before its input reuses it rather than reading again. Input from anywhere (another session,
+  // the screen panel) moves the device's revision. settled: the read also began once the last input
+  // had had settleMs to take effect.
+  currentRead(target, { settled = false } = {}) {
+    const seen = this.seen;
+    if (seen?.device !== target.id || seen.revision !== this.coordinator.revision(target.id)) return undefined;
+    if (!(seen.startedAt >= this.callStartedAt) || seen.startedAt < this.lastInputAt + (settled ? settleMs : 0)) return undefined;
+    return seen;
+  }
   // One accessibility read and no screenshot, so polling costs one native request per attempt.
-  async structure(maxAge = 0) {
+  // current: a read of this call with no input since will do (currentRead); polling never asks for it.
+  async structure(maxAge = 0, { current = false, settled = false } = {}) {
     const target = await this.target();
+    if (current && this.currentRead(target, { settled })) return this.seen;
     if (this.seen?.device === target.id && performance.now() - this.seen.at <= maxAge) return this.seen;
     const started = performance.now(), observedAt = new Date().toISOString(), timings = timingCount();
     const tree = await phase('accessibility', () => this.bridge({ op: 'ax', include_offscreen: false }));
+    return this.adoptTree(target, tree, { started, observedAt, timings });
+  }
+  // Records an accessibility tree read at `started` as the latest read of the screen.
+  async adoptTree(target, tree, { started, observedAt, timings }) {
     this.readCosts.set(target.id, performance.now() - started);
     const served = timingsSince(timings).findLast(entry => typeof entry.ax === 'string')?.ax;
     if (tree.foreground?.pid) this.lastForeground = { device: target.id, pid: tree.foreground.pid };
@@ -476,6 +490,8 @@ export class DeviceContext {
     const previousViewport = this.structureViewport;
     this.structureViewport = undefined;
     const previousResolved = this.resolved;
+    // Reads from here on are this call's (currentRead); a batch step is a call of its own.
+    this.callStartedAt = performance.now();
     // Steps of one batch share a lookup, which runs a Python process and simctl each time.
     const sharesTarget = this.inBatch;
     if (!sharesTarget) this.resolved = undefined;
@@ -623,9 +639,7 @@ export class DeviceContext {
               this.elements.length && Date.now() - this.elementsAt <= 30000) {
             this.structureViewport = { ...previousViewport, revision: before.revision };
           }
-          let result;
-          try { result = await interaction(this,name,args); }
-          finally { if (this.inputGroupDepth === 0) await this.releaseInputs(); }
+          let result = await interaction(this,name,args);
           if(result===undefined) throw new Error(`No implementation for ${name}`);
           const delivered = result.sent === true && !result.isError && !result.stopped;
           // A target that had to be waited for is compared with the screen it was found on, not the one before the wait.
@@ -899,8 +913,6 @@ export class Session {
         if (!id) throw new Error(`This script may only use the devices it names in devices (${named.join(', ')}); ${query} is not one of them.`);
         return this.context(id).dispatch(tool, toolArgs);
       },
-      beginInputGroup: () => { for (const context of contexts) context.beginInputGroup(); },
-      endInputGroup: () => Promise.all(contexts.map(context => context.endInputGroup())),
     };
   }
   async dispatchSession(name, original = {}) {

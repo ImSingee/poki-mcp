@@ -123,6 +123,23 @@ test('a gap in the phone\'s numbering is never passed on inside a chain', () => 
   assert.equal(taken.recover, true);
 });
 
+test('a viewer that stops acknowledging asks the phone for no key frame until it acknowledges again', () => {
+  const track = new Track('hevc');
+  const [key, delta] = sampleFrames();
+  track.push({ ...key, seq: 1, at: 0 });
+  for (let seq = 2; seq <= 60; seq++) track.push({ ...delta, seq, at: 0 });
+  const flow = new Flow();
+  const limits = { maxBytes: 64 << 20, maxFrames: 64 };
+  assert.equal(flow.take(track, 0, limits).frames.length, 48, 'the window is not the one this test fills');
+  // Its window is full and the rest of the chain has gone stale: it would drop the chain and wait
+  // for a new key frame, which it could not receive.
+  const stalled = flow.take(track, STALE_MS + 100, limits);
+  assert.deepEqual(stalled.frames, []);
+  assert.equal(stalled.recover, false, 'a viewer without credit asked for a key frame');
+  flow.acknowledge(48, STALE_MS + 200);
+  assert.equal(flow.take(track, STALE_MS + 300, limits).recover, true, 'a viewer with credit again did not ask');
+});
+
 test('a JPEG track keeps only the latest picture, and a JPEG viewer gets only the newest one', () => {
   const track = new Track('jpeg', { latestOnly: true });
   const flow = new Flow({ latestOnly: true });
