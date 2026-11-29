@@ -5,7 +5,9 @@
 //! unless SpringBoard alone is in front and its "Enter Passcode" entry is on screen, so the passcode
 //! cannot land in a visible field elsewhere. A passcode field that shows text is refused; a keypad's
 //! dots are not in the tree, so digits typed on it before the call cannot be seen (a documented
-//! bound: the agent calls enter_passcode right after bringing the entry up).
+//! bound: the agent calls enter_passcode right after bringing the entry up). Some phones (seen over
+//! RemotePairing on iOS 27) give the accessibility root a pid but no bundle ID; AppService then
+//! names the process running as that pid, as get_foreground_app does in the daemon.
 use crate::Result;
 use serde_json::Value as Json;
 
@@ -59,16 +61,90 @@ fn on_screen(element: &Json, width: f64, height: f64) -> Option<(f64, f64)> {
         .then_some((x + w / 2.0, y + h / 2.0))
 }
 
-/// Reads the lock screen's passcode entry from a tree, or says why it is not confirmed. Nothing is
-/// entered unless SpringBoard alone is in front, its "Enter Passcode" title is shown, and either a
-/// complete keypad with no passcode field holding text, or an empty passcode field, is on screen.
-pub fn lock_screen(tree: &Json) -> std::result::Result<Screen, &'static str> {
+const NOT_LOCK_SCREEN: &str = "the app in front is not the lock screen";
+
+/// The app in front as the tree names it: by bundle ID, or only by its accessibility root's pid.
+#[derive(Debug, PartialEq)]
+enum Front<'a> {
+    Bundle(&'a str),
+    Pid(u32),
+}
+
+fn front(tree: &Json) -> std::result::Result<Front<'_>, &'static str> {
     let front = tree
         .get("foreground_app")
+        .filter(|front| front.is_object())
         .ok_or("the app in front is not known")?;
-    if front.get("bundle_id").and_then(Json::as_str) != Some(SPRINGBOARD) {
-        return Err("the app in front is not the lock screen");
+    if let Some(bundle_id) = front
+        .get("bundle_id")
+        .and_then(Json::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        return Ok(Front::Bundle(bundle_id));
     }
+    front
+        .get("pid")
+        .and_then(Json::as_u64)
+        .and_then(|pid| u32::try_from(pid).ok())
+        .map(Front::Pid)
+        .ok_or("the app in front is not known")
+}
+
+/// SpringBoard's executable as AppService reports it. SpringBoard is not an installed app, so
+/// AppService has no bundle ID for it; the daemon's get_foreground_app matches the same paths.
+fn springboard_executable(path: &str) -> bool {
+    path == "SpringBoard" || path.ends_with("/SpringBoard")
+}
+
+/// Whether the process AppService reports for a pid (apps::app_for_pid) is SpringBoard: by its
+/// bundle ID when AppService knows one, otherwise by its executable. An installed app always has a
+/// bundle ID there, so an app's executable named SpringBoard does not pass.
+fn springboard_process(app: &Json) -> bool {
+    if app.get("running").and_then(Json::as_bool) != Some(true) {
+        return false;
+    }
+    match app.get("bundle_id").and_then(Json::as_str) {
+        Some(bundle_id) => bundle_id == SPRINGBOARD,
+        None => app
+            .get("executable")
+            .and_then(Json::as_str)
+            .is_some_and(springboard_executable),
+    }
+}
+
+/// Confirms SpringBoard alone is in front of `tree`: by the tree's bundle ID when it has one,
+/// otherwise by asking AppService which process runs as the tree's foreground pid. The pid comes
+/// from the same tree whose screen is checked, so the answer is about that screen's app. `known`
+/// remembers a pid already confirmed in this call, so the check before Return asks again only if
+/// the pid changed.
+async fn springboard_in_front<P: Phone>(
+    phone: &mut P,
+    tree: &Json,
+    known: &mut Option<u32>,
+) -> std::result::Result<(), &'static str> {
+    match front(tree)? {
+        Front::Bundle(SPRINGBOARD) => Ok(()),
+        Front::Bundle(_) => Err(NOT_LOCK_SCREEN),
+        Front::Pid(pid) if *known == Some(pid) => Ok(()),
+        Front::Pid(pid) => {
+            let app = phone
+                .app_for_pid(pid)
+                .await
+                .ok_or("the app in front could not be identified")?;
+            if !springboard_process(&app) {
+                return Err(NOT_LOCK_SCREEN);
+            }
+            *known = Some(pid);
+            Ok(())
+        }
+    }
+}
+
+/// Reads the lock screen's passcode entry from a tree, or says why it is not confirmed. Nothing is
+/// entered unless its "Enter Passcode" title is shown, and either a complete keypad with no
+/// passcode field holding text, or an empty passcode field, is on screen. Which app is in front is
+/// checked separately, by springboard_in_front, before this.
+pub fn passcode_entry(tree: &Json) -> std::result::Result<Screen, &'static str> {
     let elements = tree
         .get("elements")
         .and_then(Json::as_array)
@@ -194,19 +270,14 @@ pub fn needs_return(entry: &Entry, pin: &str) -> bool {
     }
 }
 
-/// Whether SpringBoard is still the app in front, checked before Return is pressed.
-pub fn springboard_in_front(tree: &Json) -> bool {
-    tree.get("foreground_app")
-        .and_then(|f| f.get("bundle_id"))
-        .and_then(Json::as_str)
-        == Some(SPRINGBOARD)
-}
-
 /// The phone as the passcode steps use it: tree reads and HID keyboard input, nothing else. No
 /// button or touch reaches the phone from here, so the entry the agent brought up stays as it is.
 pub(crate) trait Phone {
     /// One accessibility tree read; None when it could not be read.
     async fn read_tree(&mut self) -> Option<Json>;
+    /// The process running as a pid, as apps::app_for_pid answers; None when AppService could not
+    /// be asked. Read only, like the tree.
+    async fn app_for_pid(&mut self, pid: u32) -> Option<Json>;
     async fn type_passcode(&mut self, passcode: &str) -> Result<()>;
     async fn press_return(&mut self) -> Result<()>;
 }
@@ -217,6 +288,19 @@ pub struct Typed {
     pub needs_return: bool,
     pub return_pressed: bool,
 }
+
+/// The instruction for a refusal: nothing was typed, and the agent may bring the entry up again.
+pub const REFUSED_INSTRUCTION: &str = "Nothing was typed. Bring up the lock screen's passcode entry (wake the iPhone, then swipe up) and call enter_passcode again.";
+
+/// A refusal as the bridge reports it: nothing was typed, for the reason given.
+#[derive(Debug)]
+pub struct Refusal(pub &'static str);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Nothing was entered: {}.", self.0)
+    }
+}
+impl std::error::Error for Refusal {}
 
 /// Why nothing was entered, or the failure after typing began.
 #[derive(Debug)]
@@ -234,7 +318,11 @@ pub async fn enter<P: Phone>(phone: &mut P, passcode: &str) -> std::result::Resu
         .read_tree()
         .await
         .ok_or(Failure::Refused("the lock screen could not be read"))?;
-    let screen = lock_screen(&tree).map_err(Failure::Refused)?;
+    let mut springboard = None;
+    springboard_in_front(phone, &tree, &mut springboard)
+        .await
+        .map_err(Failure::Refused)?;
+    let screen = passcode_entry(&tree).map_err(Failure::Refused)?;
     let needs_return = needs_return(&screen.entry, passcode);
     phone
         .type_passcode(passcode)
@@ -242,10 +330,10 @@ pub async fn enter<P: Phone>(phone: &mut P, passcode: &str) -> std::result::Resu
         .map_err(Failure::Failed)?;
     let mut return_pressed = false;
     if needs_return
-        && phone
-            .read_tree()
+        && let Some(still) = phone.read_tree().await
+        && springboard_in_front(phone, &still, &mut springboard)
             .await
-            .is_some_and(|still| springboard_in_front(&still))
+            .is_ok()
     {
         phone.press_return().await.map_err(Failure::Failed)?;
         return_pressed = true;
@@ -311,15 +399,15 @@ mod tests {
 
     #[test]
     fn an_empty_field_on_the_lock_screen_is_the_passcode_entry() {
-        let screen = lock_screen(&tree(SPRINGBOARD, vec![field("")])).unwrap();
+        let screen = passcode_entry(&tree(SPRINGBOARD, vec![field("")])).unwrap();
         assert_eq!(screen.entry, Entry::EmptyField);
-        let placeholder = lock_screen(&tree(SPRINGBOARD, vec![field("Passcode")])).unwrap();
+        let placeholder = passcode_entry(&tree(SPRINGBOARD, vec![field("Passcode")])).unwrap();
         assert_eq!(placeholder.entry, Entry::EmptyField);
     }
 
     #[test]
     fn a_complete_keypad_on_the_lock_screen_is_the_passcode_entry() {
-        let screen = lock_screen(&tree(SPRINGBOARD, keypad(true))).unwrap();
+        let screen = passcode_entry(&tree(SPRINGBOARD, keypad(true))).unwrap();
         assert!(matches!(
             screen.entry,
             Entry::Keypad {
@@ -327,27 +415,25 @@ mod tests {
                 ..
             }
         ));
-        let no_ok = lock_screen(&tree(SPRINGBOARD, keypad(false))).unwrap();
+        let no_ok = passcode_entry(&tree(SPRINGBOARD, keypad(false))).unwrap();
         assert!(matches!(no_ok.entry, Entry::Keypad { submit: None, .. }));
         let mut short = keypad(true);
         short.remove(5);
-        assert!(lock_screen(&tree(SPRINGBOARD, short)).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, short)).is_err());
         let mut twice = keypad(true);
         twice.push(
             json!({"role":"Button","label":"7","frame":{"x":10,"y":10,"width":20,"height":20}}),
         );
-        assert!(lock_screen(&tree(SPRINGBOARD, twice)).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, twice)).is_err());
     }
 
     #[test]
     fn nothing_is_entered_anywhere_but_an_empty_lock_screen_entry() {
-        // Another app in front, even with a secure field: the passcode would land in that app.
-        assert!(lock_screen(&tree("com.tencent.xin", vec![field("")])).is_err());
-        assert!(lock_screen(&json!({"elements":[]})).is_err());
+        assert!(passcode_entry(&json!({"elements":[]})).is_err());
         // Text already in the field.
-        assert!(lock_screen(&tree(SPRINGBOARD, vec![field("••")])).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, vec![field("••")])).is_err());
         assert!(
-            lock_screen(&tree(
+            passcode_entry(&tree(
                 SPRINGBOARD,
                 [keypad(true), vec![field("•")]].concat()
             ))
@@ -356,16 +442,16 @@ mod tests {
         // No passcode title: SpringBoard's Home Screen or a notification.
         let mut no_title = tree(SPRINGBOARD, vec![field("")]);
         no_title["elements"][2]["label"] = json!("Swipe up to open");
-        assert!(lock_screen(&no_title).is_err());
+        assert!(passcode_entry(&no_title).is_err());
         // A field without the keyboard: keys would go elsewhere.
         let mut unfocused = field("");
         unfocused["focused"] = json!(false);
-        assert!(lock_screen(&tree(SPRINGBOARD, vec![unfocused])).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, vec![unfocused])).is_err());
         // The title only in a notification, next to a field outside the passcode entry.
         let message = json!({"role":"StaticText","label":"Your code","frame":{"x":10,"y":50,"width":200,"height":30}});
         let mut fake = tree(SPRINGBOARD, [banner(message), vec![field("")]].concat());
         fake["elements"][2]["label"] = json!("Face ID");
-        assert!(lock_screen(&fake).is_err());
+        assert!(passcode_entry(&fake).is_err());
         // A field in a notification while the real title shows: not the passcode entry's field.
         let mut elsewhere = tree(SPRINGBOARD, vec![]);
         let mut banner_parts = banner(field(""));
@@ -374,17 +460,19 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .extend(banner_parts);
-        assert!(lock_screen(&elsewhere).is_err());
+        assert!(passcode_entry(&elsewhere).is_err());
         // A field off the screen does not count.
         let off = json!({"role":"SecureTextField","value":"","frame":{"x":50,"y":900,"width":300,"height":44}});
-        assert!(lock_screen(&tree(SPRINGBOARD, vec![off])).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, vec![off])).is_err());
         // Two fields: which one has focus is not known.
-        assert!(lock_screen(&tree(SPRINGBOARD, vec![field(""), field("")])).is_err());
+        assert!(passcode_entry(&tree(SPRINGBOARD, vec![field(""), field("")])).is_err());
     }
 
     #[test]
     fn a_passcode_field_always_needs_return_and_the_keypad_only_for_other_lengths() {
-        let pad = lock_screen(&tree(SPRINGBOARD, keypad(true))).unwrap().entry;
+        let pad = passcode_entry(&tree(SPRINGBOARD, keypad(true)))
+            .unwrap()
+            .entry;
         assert!(!needs_return(&pad, "1234") && !needs_return(&pad, "813790"));
         assert!(needs_return(&pad, "12345") && needs_return(&pad, "12345678"));
         // A field waits for Return whatever the passcode looks like, digits included.
@@ -418,9 +506,11 @@ mod tests {
         }
     }
 
-    /// A stand-in phone: the trees it answers in turn, and every request the steps sent it.
+    /// A stand-in phone: the trees it answers in turn, AppService's process for each pid, and every
+    /// request the steps sent it.
     struct FakePhone {
         trees: Vec<Option<Json>>,
+        processes: Vec<(u32, Json)>,
         sent: Vec<String>,
     }
 
@@ -432,6 +522,13 @@ mod tests {
             } else {
                 self.trees.remove(0)
             }
+        }
+        async fn app_for_pid(&mut self, pid: u32) -> Option<Json> {
+            self.sent.push(format!("app_for_pid {pid}"));
+            self.processes
+                .iter()
+                .find(|(p, _)| *p == pid)
+                .map(|(_, app)| app.clone())
         }
         async fn type_passcode(&mut self, passcode: &str) -> Result<()> {
             self.sent.push(format!("type {passcode}"));
@@ -446,7 +543,48 @@ mod tests {
     fn phone(trees: Vec<Json>) -> FakePhone {
         FakePhone {
             trees: trees.into_iter().map(Some).collect(),
+            processes: vec![],
             sent: vec![],
+        }
+    }
+
+    /// The tree as a phone over RemotePairing on iOS 27 reports it: the foreground root carries a
+    /// pid and a name, but its bundle ID is null.
+    fn by_pid(mut tree: Json, pid: u32) -> Json {
+        tree["foreground_app"] = json!({"bundle_id":null,"name":null,"pid":pid,"object_id":"o1"});
+        tree
+    }
+
+    /// AppService's answers: SpringBoard (no bundle ID, known by its executable), Settings, and an
+    /// installed app whose executable happens to be named SpringBoard.
+    fn processes() -> Vec<(u32, Json)> {
+        vec![
+            (
+                34,
+                json!({"pid":34,"running":true,"bundle_id":null,"name":null,
+                "executable":"/System/Library/CoreServices/SpringBoard.app/SpringBoard"}),
+            ),
+            (
+                812,
+                json!({"pid":812,"running":true,"bundle_id":"com.apple.Preferences","name":"Settings",
+                "executable":"/Applications/Preferences.app/Preferences"}),
+            ),
+            (
+                900,
+                json!({"pid":900,"running":true,"bundle_id":"com.example.fake","name":"SpringBoard",
+                "executable":"/private/var/containers/Bundle/Application/X/SpringBoard.app/SpringBoard"}),
+            ),
+            (
+                901,
+                json!({"pid":901,"running":false,"bundle_id":null,"name":null}),
+            ),
+        ]
+    }
+
+    fn phone_by_pid(trees: Vec<Json>) -> FakePhone {
+        FakePhone {
+            processes: processes(),
+            ..phone(trees)
         }
     }
 
@@ -514,6 +652,7 @@ mod tests {
         }
         let mut unreadable = FakePhone {
             trees: vec![None],
+            processes: vec![],
             sent: vec![],
         };
         assert!(matches!(
@@ -521,5 +660,114 @@ mod tests {
             Err(Failure::Refused("the lock screen could not be read"))
         ));
         assert_eq!(unreadable.sent, ["read"]);
+    }
+
+    #[tokio::test]
+    async fn a_lock_screen_without_a_bundle_id_is_recognized_through_app_service() {
+        // The keypad, SpringBoard known only by pid 34: AppService names its executable.
+        let mut pad = phone_by_pid(vec![by_pid(tree(SPRINGBOARD, keypad(true)), 34)]);
+        let typed = enter(&mut pad, "813790").await.unwrap();
+        assert!(!typed.needs_return);
+        assert_eq!(pad.sent, ["read", "app_for_pid 34", "type 813790"]);
+        // The empty field, then Return: the check before Return finds the same pid already
+        // confirmed, so it asks AppService nothing more.
+        let mut field_phone = phone_by_pid(vec![
+            by_pid(tree(SPRINGBOARD, vec![field("")]), 34),
+            by_pid(tree(SPRINGBOARD, vec![field("••••")]), 34),
+        ]);
+        let typed = enter(&mut field_phone, "1234").await.unwrap();
+        assert!(typed.return_pressed);
+        assert_eq!(
+            field_phone.sent,
+            ["read", "app_for_pid 34", "type 1234", "read", "return"]
+        );
+        // The cover ("swipe up to use Face ID or enter passcode"): SpringBoard is confirmed in
+        // front, and the refusal names the missing entry, not the app.
+        let mut cover = by_pid(tree(SPRINGBOARD, vec![]), 34);
+        cover["elements"][2]["label"] = json!("向上轻扫使用面容ID或输入密码");
+        let mut covered = phone_by_pid(vec![cover]);
+        assert!(matches!(
+            enter(&mut covered, "813790").await,
+            Err(Failure::Refused(
+                "the lock screen's passcode entry is not shown"
+            ))
+        ));
+        assert_eq!(covered.sent, ["read", "app_for_pid 34"]);
+        // AppService naming SpringBoard by its bundle ID passes too.
+        let mut named = phone(vec![by_pid(tree(SPRINGBOARD, keypad(true)), 7)]);
+        named.processes = vec![(
+            7,
+            json!({"pid":7,"running":true,"bundle_id":SPRINGBOARD,"executable":"x"}),
+        )];
+        assert!(enter(&mut named, "813790").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn another_app_without_a_bundle_id_is_still_refused() {
+        for (pid, why) in [
+            // Settings in front with a secure field: the passcode would land in Settings.
+            (812, NOT_LOCK_SCREEN),
+            // An installed app whose executable is named SpringBoard has its own bundle ID.
+            (900, NOT_LOCK_SCREEN),
+            // The pid is no longer running.
+            (901, NOT_LOCK_SCREEN),
+            // AppService could not be asked.
+            (555, "the app in front could not be identified"),
+        ] {
+            let mut refused = phone_by_pid(vec![by_pid(tree(SPRINGBOARD, vec![field("")]), pid)]);
+            match enter(&mut refused, "1234").await {
+                Err(Failure::Refused(reason)) => assert_eq!(reason, why, "pid {pid}"),
+                other => panic!("pid {pid}: {other:?}"),
+            }
+            assert_eq!(
+                refused.sent,
+                ["read".to_string(), format!("app_for_pid {pid}")]
+            );
+        }
+        // A root with neither a bundle ID nor a pid, or several roots (no foreground_app).
+        let mut nameless = tree(SPRINGBOARD, vec![field("")]);
+        nameless["foreground_app"] = json!({"bundle_id":null});
+        let mut several = tree(SPRINGBOARD, vec![field("")]);
+        several["foreground_app"] = Json::Null;
+        for unknown in [nameless, several] {
+            let mut refused = phone_by_pid(vec![unknown]);
+            assert!(matches!(
+                enter(&mut refused, "1234").await,
+                Err(Failure::Refused("the app in front is not known"))
+            ));
+            assert_eq!(refused.sent, ["read"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn return_follows_only_while_the_fallback_still_finds_springboard() {
+        // Settings came to the front after typing (another pid, no bundle ID): no Return into it.
+        let mut moved = phone_by_pid(vec![
+            by_pid(tree(SPRINGBOARD, vec![field("")]), 34),
+            by_pid(tree(SPRINGBOARD, vec![]), 812),
+        ]);
+        let typed = enter(&mut moved, "1234").await.unwrap();
+        assert!(typed.needs_return && !typed.return_pressed);
+        assert_eq!(
+            moved.sent,
+            [
+                "read",
+                "app_for_pid 34",
+                "type 1234",
+                "read",
+                "app_for_pid 812"
+            ]
+        );
+        // First known by bundle ID, then only by pid: the check before Return asks AppService.
+        let mut later = phone_by_pid(vec![
+            tree(SPRINGBOARD, vec![field("")]),
+            by_pid(tree(SPRINGBOARD, vec![field("••••")]), 34),
+        ]);
+        let typed = enter(&mut later, "1234").await.unwrap();
+        assert!(typed.return_pressed);
+        assert_eq!(
+            later.sent,
+            ["read", "type 1234", "read", "app_for_pid 34", "return"]
+        );
     }
 }

@@ -723,8 +723,19 @@ fn unsent_reply(
         Request::LaunchApp(_) => Ok(super::apps::not_sent(error)),
         Request::Configuration { .. } => Err(error),
         action if action.read_only() => Err(error),
-        _ => {
-            let mut reply = json!({"isError":true,"outcome":"not_sent","stop_reason":"error","sent":false,"screen_change_verified":false,"error":error.to_string(),"instruction":"Nothing reached the iPhone. Keep it connected and unlocked, then retry."});
+        action => {
+            let refused = error
+                .downcast_ref::<NotSent>()
+                .is_some_and(|error| error.0.is::<super::passcode::Refusal>());
+            // enter_passcode is for a locked iPhone: never tell the agent to keep it unlocked.
+            let instruction = match action {
+                Request::EnterPasscode { .. } if refused => super::passcode::REFUSED_INSTRUCTION,
+                Request::EnterPasscode { .. } => {
+                    "Nothing reached the iPhone, so nothing was typed. Keep it connected, then call enter_passcode again."
+                }
+                _ => "Nothing reached the iPhone. Keep it connected and unlocked, then retry.",
+            };
+            let mut reply = json!({"isError":true,"outcome":"not_sent","stop_reason":"error","sent":false,"screen_change_verified":false,"error":error.to_string(),"instruction":instruction});
             if error
                 .downcast_ref::<NotSent>()
                 .is_some_and(|error| error.0.is::<NoDisplayService>())
@@ -1090,6 +1101,45 @@ pub(super) mod tests {
         io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
         sync::mpsc,
     };
+
+    #[test]
+    fn an_enter_passcode_refusal_asks_for_the_entry_and_never_to_keep_the_phone_unlocked() {
+        let action = Request::EnterPasscode {
+            passcode: "1234".into(),
+        };
+        let refusal = super::super::passcode::Refusal("the app in front is not the lock screen");
+        let refused = unsent_reply(&action, super::super::not_sent_error(refusal)).unwrap();
+        assert_eq!(refused["outcome"], "not_sent");
+        assert_eq!(refused["sent"], false);
+        assert_eq!(
+            refused["error"],
+            "Nothing was entered: the app in front is not the lock screen."
+        );
+        assert_eq!(
+            refused["instruction"],
+            "Nothing was typed. Bring up the lock screen's passcode entry (wake the iPhone, then swipe up) and call enter_passcode again."
+        );
+        // A tunnel that could not open: still nothing typed, and still no "unlocked".
+        let unreachable =
+            unsent_reply(&action, super::super::not_sent_error("connection refused")).unwrap();
+        let instruction = unreachable["instruction"].as_str().unwrap();
+        assert!(instruction.contains("nothing was typed"), "{instruction}");
+        assert!(!instruction.contains("unlocked"), "{instruction}");
+        // Other input keeps its instruction.
+        let tap = unsent_reply(
+            &Request::Tap {
+                x: 1,
+                y: 1,
+                duration_ms: 50,
+            },
+            super::super::not_sent_error("connection refused"),
+        )
+        .unwrap();
+        assert_eq!(
+            tap["instruction"],
+            "Nothing reached the iPhone. Keep it connected and unlocked, then retry."
+        );
+    }
 
     thread_local! {
         // Receives the phone end of every tunnel the session builds.
