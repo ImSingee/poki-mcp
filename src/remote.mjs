@@ -2,7 +2,7 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 import { once } from 'node:events';
-import { mkdir, readFile, lstat, unlink } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, lstat, unlink } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { lines as lineReader } from './lines.mjs';
 import { createHash } from 'node:crypto';
@@ -49,6 +49,33 @@ function connect(path) {
   });
 }
 
+async function connectIfRunning(path) {
+  try { return await connect(path); }
+  catch (error) { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error; }
+}
+
+// A remote socket outlives its daemon. Record which binary created that particular socket so
+// the next daemon can keep its tunnel across ordinary restarts and retire a pre-upgrade helper.
+let nativeDigest;
+async function remoteBuildStamp(path) {
+  const socket = await lstat(path, { bigint: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!socket) return;
+  nativeDigest ??= readFile(pokiNative).then(bytes => createHash('sha256').update(bytes).digest('hex'))
+    .catch(error => { nativeDigest = undefined; throw error; });
+  return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}`;
+}
+
+async function currentRemoteHelper(path) {
+  const stamp = await remoteBuildStamp(path);
+  if (!stamp) return false;
+  const recorded = await readFile(path + '.build', 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  return recorded === stamp;
+}
+
 // macOS Unix socket names are limited to 104 bytes, regardless of the state directory's length.
 async function socketPath(target) {
   const directory = `/tmp/poki-${target.remote ? 'remote' : 'native'}-${process.getuid()}`;
@@ -67,9 +94,12 @@ export async function disconnectRemote(target, { timeoutMs = 5000 } = {}) {
   // A helper still starting (for a call that was aborted meanwhile) would come up after this and
   // serve a configuration about to be deleted: let it finish starting, then stop it too.
   await starting.get(path)?.catch(() => {});
-  let socket;
-  try { socket = await connect(path); }
-  catch (error) { if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) return { running: false, disconnected: false }; throw error; }
+  const socket = await connectIfRunning(path);
+  if (!socket) return { running: false, disconnected: false };
+  return disconnectSocket(socket, path, timeoutMs, true);
+}
+
+async function disconnectSocket(socket, path, timeoutMs, force) {
   const result = await askToDisconnect(socket, path, timeoutMs);
   const pid = helperPids.get(path);
   if (result.disconnected) {
@@ -82,12 +112,17 @@ export async function disconnectRemote(target, { timeoutMs = 5000 } = {}) {
     }
     helperPids.delete(path);
     await unlink(path).catch(() => {});
+    await unlink(path + '.build').catch(() => {});
     return result;
   }
+  if (!force) return result;
   if (!pid) return { ...result, stopped: false, note: 'The helper did not confirm and its process is unknown to this service; it ends when its tunnel closes or the computer restarts.' };
   const stopped = await stopProcess(pid);
   helperPids.delete(path);
-  if (stopped) await unlink(path).catch(() => {});
+  if (stopped) {
+    await unlink(path).catch(() => {});
+    await unlink(path + '.build').catch(() => {});
+  }
   return { ...result, stopped, pid };
 }
 
@@ -141,10 +176,22 @@ function askToDisconnect(socket, path, timeoutMs) {
 async function socketFor(target) {
   if (!target.remote && closing) throw new Error('Local native helpers are shutting down.');
   const path = await socketPath(target);
-  try { return { socket: await connect(path), path }; }
-  catch (error) { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error; }
+  if (!starting.has(path) && (!target.remote || await currentRemoteHelper(path))) {
+    const socket = await connectIfRunning(path);
+    if (socket) return { socket, path };
+  }
   if (!starting.has(path)) {
     const started = (async () => {
+      if (target.remote) {
+        // Another caller may already have completed the replacement during the first check.
+        const current = await currentRemoteHelper(path);
+        const socket = await connectIfRunning(path);
+        if (socket) {
+          if (current) { socket.destroy(); return; }
+          const result = await disconnectSocket(socket, path, 5000, false);
+          if (!result.disconnected) throw new Error('The previous RemotePairing helper did not confirm shutdown. Retry after its work finishes.');
+        }
+      }
       const previous = localHelpers.get(path);
       if (previous) await stopLocalHelper(previous);
       try {
@@ -182,6 +229,7 @@ async function socketFor(target) {
           lines.once('line', line => { if (line === '{"ready":true}') done(); else done(new Error('Invalid remote helper greeting.')); });
         });
       } finally { lines.close(); child.stdout.destroy(); child.unref(); }
+      if (target.remote) await writeFile(path + '.build', await remoteBuildStamp(path), { mode: 0o600 });
     })();
     starting.set(path, started);
     started.finally(() => starting.delete(path)).catch(() => {});

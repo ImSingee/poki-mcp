@@ -45,20 +45,25 @@ export async function requireCurrentCode() {
   }
 }
 
-export async function buildInfo() {
+async function installedCommit() {
   // A container image has no git, so its build records the commit in build/commit (or POKI_BUILD_COMMIT);
   // an npm package records the commit its prebuilt binaries came from in prebuilt/commit.
   const file = async name => (await readFile(join(root, name), 'utf8').catch(() => '')).trim();
   const recorded = async () => process.env.POKI_BUILD_COMMIT?.trim() || await file('build/commit') || await file('prebuilt/commit') || 'unknown';
   // Only this installation's own checkout counts: a package installed inside another project's Git
   // repository must not report that project's commit.
-  const fromGit = existsSync(join(root, '.git'))
-    ? execute('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, timeout: 1000 }).then(result => result.stdout.trim() || recorded(), recorded)
+  return existsSync(join(root, '.git'))
+    ? execute('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 1000 }).then(result => result.stdout.trim() || recorded(), recorded)
     : recorded();
-  const [commit, native] = await Promise.all([
-    fromGit,
-    stat(bridge).catch(() => null),
-  ]);
+}
+
+// The handshake and status describe the build this process loaded, even after an in-place update.
+export const commit = await installedCommit();
+// Preview builds of the same package version share a monotonically increasing workflow run number.
+export const previewBuild = Number(await readFile(join(root, 'prebuilt/build-number'), 'utf8').catch(() => '')) || undefined;
+
+export async function buildInfo() {
+  const native = await stat(bridge).catch(() => null);
   return { commit, native_build: native?.mtime.toISOString() ?? 'unknown' };
 }
 
