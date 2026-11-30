@@ -9,7 +9,7 @@ import { endpointFile } from './config.mjs';
 import { sanitizeClientName } from './pairing/wireless.mjs';
 import { randomUUID } from 'node:crypto';
 import { version } from './build-info.mjs';
-import { ensureDaemon, runningDaemon, olderRelease, sameDaemon } from './daemon-launch.mjs';
+import { ensureDaemon, runningDaemon, daemonUpdateReason, sameDaemon } from './daemon-launch.mjs';
 import { configuredApproval, stricterApproval } from './approval.mjs';
 import { formElicitation } from './elicitation.mjs';
 
@@ -70,6 +70,8 @@ async function connectDaemon({ start }) {
   else {
     const running = await runningDaemon().catch(() => null);
     if (!running?.info) throw unavailable();
+    const reason = daemonUpdateReason(running.info);
+    if (reason) throw new Error(`The running Poki MCP (pid ${running.info.pid}) needs an update (${reason}). Restart the daemon from the updated installation.`);
     endpoint = { ...running.endpoint, info: running.info };
   }
   // A new daemon (a new address or token: a restarted one may get its old pid back, in a container)
@@ -251,7 +253,7 @@ const server = createServer(async (name, args, extra) => {
 // None is started here: listing tools never starts one.
 server.server.oninitialized = () => {
   void runningDaemon().then(running => {
-    if (running?.info && !running.info.stale && !olderRelease(running.info.version, version)) return remoteClient(false);
+    if (running?.info && !daemonUpdateReason(running.info)) return remoteClient(false);
   }).catch(() => {});
 };
 const transport = new StdioServerTransport();

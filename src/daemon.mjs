@@ -12,7 +12,7 @@ import { stateDir, endpointFile } from './config.mjs';
 import { startUpdateChecks } from './update-check.mjs';
 import { warnIfNativeStale } from './build-info.mjs';
 import { closeLocalHelpers, remoteDevices, warmRemote } from './remote.mjs';
-import { version, codeFingerprint, currentCodeFingerprint, setServiceStart } from './build-info.mjs';
+import { version, commit, previewBuild, codeFingerprint, currentCodeFingerprint, setServiceStart } from './build-info.mjs';
 import { configuredApproval, sessionApproval } from './approval.mjs';
 import { Elicitations, formElicitation } from './elicitation.mjs';
 import { approvedTools } from './tools.mjs';
@@ -148,7 +148,7 @@ async function pruneSessions() {
 const versionInfo = async () => {
   const reasons = busyReasons();
   // stale: this checkout's files changed after this process loaded them.
-  return { version, code: codeFingerprint, stale: await currentCodeFingerprint() !== codeFingerprint, pid: process.pid, instance, auto, approval_mode: approval ?? 'per-session', sessions: sessions.size, busy: reasons.length > 0, busy_reasons: reasons };
+  return { version, commit, preview_build: previewBuild, code: codeFingerprint, stale: await currentCodeFingerprint() !== codeFingerprint, pid: process.pid, instance, auto, approval_mode: approval ?? 'per-session', sessions: sessions.size, busy: reasons.length > 0, busy_reasons: reasons };
 };
 
 // The tools that may ask the person whatever the approval mode: request_human_action, and the

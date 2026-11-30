@@ -124,6 +124,33 @@ test('an idle automatic service running older code is replaced by the next shim'
   assert.match(await readFile(join(f.dir, 'state/daemon.log'), 'utf8'), /"event":"replaced"/);
 });
 
+// pnpm leaves both package directories on disk. Only the new client's entry point changes.
+test('a same-version preview upgrade replaces the idle daemon on the first tool call', { timeout: 40000 }, async t => {
+  const previous = await fixture(t, { daemon: false, prebuilt: true,
+    beforeStart: dir => writeFile(join(dir, 'prebuilt/build-number'), '100'),
+  });
+  assert.equal((await status(previous.a)).commit, 'fixture1');
+  const old = await endpointOf(previous);
+  await previous.a.close();
+
+  const next = await fixture(t, {
+    daemon: false, prebuilt: true,
+    beforeStart: async dir => {
+      await writeFile(join(dir, 'prebuilt/commit'), 'abc1234\n');
+      await writeFile(join(dir, 'prebuilt/build-number'), '101');
+    },
+    extraEnv: () => ({ POKI_MCP_STATE_DIR: join(previous.dir, 'state') }),
+  });
+  await next.a.listTools();
+  assert.equal((await endpointOf(previous)).pid, old.pid);
+  assert.equal((await status(next.a)).commit, 'abc1234');
+  const current = await endpointOf(previous);
+  assert.notEqual(current.pid, old.pid);
+  assert.equal((await status(await next.connect())).commit, 'abc1234');
+  assert.equal((await status(await previous.connect())).commit, 'abc1234', 'the older preview cannot switch it back');
+  assert.equal((await endpointOf(previous)).pid, current.pid);
+});
+
 test('a busy automatic service running older code is left alone, and the call says why', { timeout: 40000 }, async t => {
   const f = await fixture(t, { daemon: false });
   await f.set({ label: 'Ready' });

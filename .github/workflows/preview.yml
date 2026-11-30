@@ -194,7 +194,8 @@ jobs:
             fi
           done
           chmod 755 prebuilt/*/*
-          git rev-parse --short HEAD > prebuilt/commit
+          git rev-parse HEAD > prebuilt/commit
+          echo "$GITHUB_RUN_NUMBER" > prebuilt/build-number
           cat prebuilt/commit
           ls -lR prebuilt
 
@@ -212,7 +213,7 @@ jobs:
             exit 1
           fi
           tar -tvzf "$tarball" | grep ' package/prebuilt/' | tee "$RUNNER_TEMP/prebuilt.txt"
-          if grep -v '/commit$' "$RUNNER_TEMP/prebuilt.txt" | grep -v '^-rwxr-xr-x '; then
+          if grep -Ev ' package/prebuilt/(commit|build-number)$' "$RUNNER_TEMP/prebuilt.txt" | grep -v '^-rwxr-xr-x '; then
             echo "::error::These prebuilt files are not mode 0755 in the tarball."
             exit 1
           fi
@@ -222,7 +223,8 @@ jobs:
             done
           done
           grep -q ' package/prebuilt/darwin-arm64/simulator$' "$RUNNER_TEMP/prebuilt.txt" || { echo "::error::The tarball lacks prebuilt/darwin-arm64/simulator."; exit 1; }
-          grep -q ' package/prebuilt/commit$' "$RUNNER_TEMP/prebuilt.txt" || { echo "::error::The tarball lacks prebuilt/commit."; exit 1; }
+          test "$(tar -xOzf "$tarball" package/prebuilt/commit)" = "$(git rev-parse HEAD)"
+          test "$(tar -xOzf "$tarball" package/prebuilt/build-number)" = "$GITHUB_RUN_NUMBER"
 
       # pkg-pr-new runs once per workflow, from the lockfile (npm exec --no
       # never downloads a package that is not installed). poki-mcp is not on

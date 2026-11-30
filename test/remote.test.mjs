@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, value } from './fixture.mjs';
+import { pairingNative } from './support/pairing-native.mjs';
 import { usbInventory } from './support/usb-inventory.mjs';
 
 // The person approves through the MCP client (elicitation); Poki shows no dialog of its own.
@@ -120,6 +121,37 @@ server.listen(process.argv[4], () => console.log(JSON.stringify({ready:true})));
   assert.ok(!closed.isError, JSON.stringify(closed));
 });
 
+
+for (const change of ['updated binary', 'legacy helper without a build stamp']) {
+  test(`a detached RemotePairing helper is replaced before use: ${change}`, async t => {
+    const f = await fixture(t, { beforeStart: async dir => {
+      await mkdir(join(dir, 'state'));
+      await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+      await writeFile(join(dir, 'remote.json'), '{"id":"remote-phone"}');
+      await writeFile(join(dir, 'pairing.json'), '{"remote":{}}');
+      await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+    }});
+    await f.until(log => log.includes('"remote":"device_info"'));
+    const starts = async () => (await f.events()).filter(e => e.helper === '--remote-server');
+    const [old] = await starts();
+    t.after(() => { try { process.kill(old.pid, 'SIGTERM'); } catch {} });
+    await f.a.close();
+    await f.daemon.stop();
+    if (change === 'updated binary') await writeFile(join(f.dir, 'build/poki-native'), pairingNative + '\n// Updated build\n');
+    else await rm(old.args[1] + '.build', { force: true });
+    await f.startDaemon();
+    const client = await f.connect();
+    try {
+      await f.until(log => log.split('\n').filter(line => line.includes('"remote":"device_info"')).length >= 2);
+      const helpers = await starts();
+      assert.equal(helpers.length, 2, 'new daemon launched the updated helper');
+      assert.notEqual(helpers[1].pid, old.pid);
+      assert.throws(() => process.kill(old.pid, 0), { code: 'ESRCH' });
+    } finally {
+      await client.call('disconnect_device', { device: 'remote-phone' });
+    }
+  });
+}
 
 test('the daemon warms remote helpers at startup so the first device call does not pay for session setup', async t => {
   const f = await fixture(t, { beforeStart: async dir => {

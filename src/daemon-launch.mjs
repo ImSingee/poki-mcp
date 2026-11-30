@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { root, stateDir, endpointFile } from './config.mjs';
-import { version } from './build-info.mjs';
+import { version, commit, previewBuild, codeFingerprint } from './build-info.mjs';
 
 export const lockFile = join(stateDir, 'daemon.lock');
 export const logFile = join(stateDir, 'daemon.log');
@@ -53,6 +53,26 @@ export function olderRelease(a, b) {
   if (x.length !== 3 || y.length !== 3 || [...x, ...y].some(n => !Number.isInteger(n))) return a !== b;
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
   return false;
+}
+
+// A newer preview of the same release may live alongside this one in pnpm's store.
+// An older client reuses a newer published build, just as it reuses a newer release.
+export function daemonUpdateReason(info) {
+  if (info.stale) return 'its files changed since it started';
+  if (olderRelease(info.version, version)) return `this client is ${version}`;
+  if (info.version !== version || commit === 'unknown') return;
+  if (info.commit === undefined) {
+    // The previous protocol reported only a local file fingerprint. Different installations
+    // cannot prove they are the same build; migrate that daemon once.
+    if (info.code && info.code !== codeFingerprint) return `daemon commit unreported, client commit ${commit}`;
+    return;
+  }
+  if (info.commit === 'unknown' || info.commit === commit) return;
+  // Existing packages and container images may record an abbreviated Git commit.
+  if (/^[a-f0-9]{7,40}$/.test(info.commit) && /^[a-f0-9]{7,40}$/.test(commit)
+    && (commit.startsWith(info.commit) || info.commit.startsWith(commit))) return;
+  if (previewBuild && info.preview_build > previewBuild) return;
+  return `daemon commit ${info.commit}, client commit ${commit}`;
 }
 
 const authorized = endpoint => ({ Authorization: `Bearer ${endpoint.token}` });
@@ -199,7 +219,8 @@ async function spawnDaemon(deadline, lock) {
     }
     // Ready: ours, or another one that won a race to start (ours then leaves by itself).
     const running = await runningDaemon().catch(() => undefined);
-    if (running && (running.endpoint.pid === child.pid || running.info.auto)) return { ...running.endpoint, info: running.info };
+    if (running?.endpoint.pid === child.pid) return { ...running.endpoint, info: running.info };
+    if (running?.info.auto) return null; // The winner is checked by ensureDaemon.
     await lock.touch();
     await sleep(50);
   }
@@ -234,12 +255,11 @@ export async function ensureDaemon({ timeoutMs = startTimeoutMs } = {}) {
     if (running === undefined) { await sleep(100); continue; }
     if (running) {
       const { endpoint, info } = running;
-      // Older: its own files changed since it started (an update), or it is an earlier release than this
-      // shim. A shim that is itself older uses a newer daemon as it is.
-      if (!info.stale && !olderRelease(info.version, version)) return { ...endpoint, info };
-      if (!info.auto) throw new Error(`The Poki MCP service running as pid ${info.pid} was started with npm start and runs older code (${info.version}${info.stale ? ', its files changed since it started' : ''}; this shim is ${version}). Stop it and start it again with npm start, or stop it and let this client start its own.`);
-      if (info.busy) throw new Error(`The background Poki MCP (pid ${info.pid}) runs older code (${info.version}${info.stale ? ', its files changed since it started' : ''}; this shim is ${version}) and is still busy: ${info.busy_reasons.join('; ')}. Retry when that work ends, or stop it with kill ${info.pid}.`);
-      const response = await fetch(new URL('/shutdown', endpoint.url), { method: 'POST', headers: authorized(endpoint), signal: AbortSignal.timeout(3000) }).catch(() => null);
+      const reason = daemonUpdateReason(info);
+      if (!reason) return { ...endpoint, info };
+      if (!info.auto) throw new Error(`The Poki MCP service running as pid ${info.pid} was started with npm start and runs older code (${info.version}, ${reason}). Stop it and start it again with npm start, or stop it and let this client start its own.`);
+      if (info.busy) throw new Error(`The background Poki MCP (pid ${info.pid}) runs older code (${info.version}, ${reason}) and is still busy: ${info.busy_reasons.join('; ')}. Retry when that work ends, or stop it with kill ${info.pid}.`);
+      const response = await fetch(new URL('/shutdown', endpoint.url), { method: 'POST', headers: { ...authorized(endpoint), 'x-poki-mcp-instance': endpoint.instance ?? '' }, signal: AbortSignal.timeout(3000) }).catch(() => null);
       await response?.body?.cancel();
       // 409: work started in between, and the next round reports it.
       if (response?.status !== 409) await waitForExit(endpoint, 15000);
