@@ -2,27 +2,21 @@
 // never confirms the subscription.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import { once } from 'node:events';
+import { listenAsRemoteHelper } from './support/remote-socket.mjs';
 import { nativeSubscribe } from '../src/remote.mjs';
 
 const until = async (predicate, ms = 3000) => { const end = Date.now() + ms; while (!predicate()) { if (Date.now() > end) throw new Error('the stalled socket stayed open'); await new Promise(r => setTimeout(r, 10)); } };
 
 // A RemotePairing helper's socket: the path the daemon derives from the device's config path.
 async function stalledHelper(t) {
-  const target = { id: 'stalled-phone', remote: `/nonexistent/${randomUUID()}/config.json` };
-  const directory = `/tmp/poki-remote-${process.getuid()}`;
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  const path = join(directory, createHash('sha256').update(target.remote).digest('hex').slice(0, 24) + '.sock');
   const sockets = new Set();
-  const server = createServer(socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.resume(); socket.write(JSON.stringify({ pid: process.pid }) + '\n'); });
-  server.listen(path);
-  await once(server, 'listening');
-  t.after(async () => { server.close(); await unlink(path).catch(() => {}); });
-  return { target, sockets };
+  const remote = await listenAsRemoteHelper(t, socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.resume();
+    socket.write(JSON.stringify({ pid: process.pid }) + '\n');
+  });
+  return { target: { id: 'stalled-phone', remote }, sockets };
 }
 
 test('a helper that never confirms the subscription times out, and its socket is closed', async t => {
@@ -45,12 +39,8 @@ test('a cancelled screen_open ends a pending subscription at once', async t => {
 // A helper that confirms the subscription, then sends a status record, a frame and another status
 // record, in its binary format (native/bridge/src/video.rs).
 async function streamingHelper(t, records) {
-  const target = { id: 'status-phone', remote: `/nonexistent/${randomUUID()}/config.json` };
-  const directory = `/tmp/poki-remote-${process.getuid()}`;
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  const path = join(directory, createHash('sha256').update(target.remote).digest('hex').slice(0, 24) + '.sock');
   const requests = [];
-  const server = createServer(socket => {
+  const remote = await listenAsRemoteHelper(t, socket => {
     socket.write(JSON.stringify({ pid: process.pid }) + '\n');
     socket.once('data', line => {
       requests.push(JSON.parse(line.toString()));
@@ -59,10 +49,7 @@ async function streamingHelper(t, records) {
     });
     socket.on('error', () => {});
   });
-  server.listen(path);
-  await once(server, 'listening');
-  t.after(async () => { server.close(); await unlink(path).catch(() => {}); });
-  return { target, requests };
+  return { target: { id: 'status-phone', remote }, requests };
 }
 const record = (flags, seq, body) => {
   const out = Buffer.alloc(23 + body.length);

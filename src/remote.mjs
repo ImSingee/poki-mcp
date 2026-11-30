@@ -67,6 +67,10 @@ async function remoteBuildStamp(path) {
   return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}`;
 }
 
+export async function recordRemoteBuild(path) {
+  await writeFile(path + '.build', await remoteBuildStamp(path), { mode: 0o600 });
+}
+
 async function currentRemoteHelper(path) {
   const stamp = await remoteBuildStamp(path);
   if (!stamp) return false;
@@ -229,7 +233,7 @@ async function socketFor(target) {
           lines.once('line', line => { if (line === '{"ready":true}') done(); else done(new Error('Invalid remote helper greeting.')); });
         });
       } finally { lines.close(); child.stdout.destroy(); child.unref(); }
-      if (target.remote) await writeFile(path + '.build', await remoteBuildStamp(path), { mode: 0o600 });
+      if (target.remote) await recordRemoteBuild(path);
     })();
     starting.set(path, started);
     started.finally(() => starting.delete(path)).catch(() => {});

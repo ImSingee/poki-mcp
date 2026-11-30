@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHmac } from 'node:crypto';
+import { listenAsRemoteHelper } from './support/remote-socket.mjs';
 import { Coordination } from '../src/coordination.mjs';
 import { work } from '../src/work.mjs';
 import { Session } from '../src/device.mjs';
@@ -259,32 +260,9 @@ test('a gesture whose panel closed while it waited for the input lock is not sen
 });
 
 test('disconnect_device ends the phone\'s screen panels, so their subscription does not reconnect it', async t => {
-  const { createServer } = await import('node:net');
-  const { createHash, randomUUID } = await import('node:crypto');
-  const { mkdir, unlink } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  const { once } = await import('node:events');
   const { screens } = await import('../src/stream/hub.mjs');
-  const phone = { id: 'remote-phone', kind: 'physical', name: 'Remote iPhone', remote: `/nonexistent/${randomUUID()}/config.json`, connection: 'RemotePairing' };
-  // The phone's RemotePairing helper, at the socket the daemon derives from its config path.
-  const directory = `/tmp/poki-remote-${process.getuid()}`;
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  const path = join(directory, createHash('sha256').update(phone.remote).digest('hex').slice(0, 24) + '.sock');
   const ops = [];
-  const server = createServer(socket => {
-    socket.write(JSON.stringify({ pid: process.pid }) + '\n');
-    let buffered = '';
-    socket.on('data', chunk => {
-      buffered += chunk;
-      if (!buffered.includes('\n')) return;
-      const { op } = JSON.parse(buffered.slice(0, buffered.indexOf('\n')));
-      ops.push(op);
-      socket.end(JSON.stringify(op === 'disconnect' ? { disconnected: true } : { error: 'unexpected' }) + '\n');
-    });
-  });
-  server.listen(path);
-  await once(server, 'listening');
-  t.after(async () => { server.close(); await unlink(path).catch(() => {}); });
+  const phone = await disconnectableHelper(t, ops);
   // The daemon's own screens, over a stand-in subscription.
   const native = fakeNative();
   const deps = screens.deps;
@@ -426,24 +404,19 @@ test('in ask mode a takeover asks through the panel\'s MCP client, and a decline
 });
 
 // The helper socket of a RemotePairing phone, answering disconnect (and nothing else).
-async function disconnectableHelper(t) {
-  const { createServer } = await import('node:net');
-  const { createHash, randomUUID } = await import('node:crypto');
-  const { mkdir, unlink } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  const { once } = await import('node:events');
-  const phone = { id: 'remote-phone', kind: 'physical', name: 'Remote iPhone', remote: `/nonexistent/${randomUUID()}/config.json`, connection: 'RemotePairing' };
-  const directory = `/tmp/poki-remote-${process.getuid()}`;
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  const path = join(directory, createHash('sha256').update(phone.remote).digest('hex').slice(0, 24) + '.sock');
-  const server = createServer(socket => {
+async function disconnectableHelper(t, ops = []) {
+  const remote = await listenAsRemoteHelper(t, socket => {
     socket.write(JSON.stringify({ pid: process.pid }) + '\n');
     let buffered = '';
-    socket.on('data', chunk => { buffered += chunk; if (!buffered.includes('\n')) return; const { op } = JSON.parse(buffered.slice(0, buffered.indexOf('\n'))); socket.end(JSON.stringify(op === 'disconnect' ? { disconnected: true } : { error: 'unexpected' }) + '\n'); });
+    socket.on('data', chunk => {
+      buffered += chunk;
+      if (!buffered.includes('\n')) return;
+      const { op } = JSON.parse(buffered.slice(0, buffered.indexOf('\n')));
+      ops.push(op);
+      socket.end(JSON.stringify(op === 'disconnect' ? { disconnected: true } : { error: 'unexpected' }) + '\n');
+    });
   });
-  server.listen(path); await once(server, 'listening');
-  t.after(async () => { server.close(); await unlink(path).catch(() => {}); });
-  return phone;
+  return { id: 'remote-phone', kind: 'physical', name: 'Remote iPhone', remote, connection: 'RemotePairing' };
 }
 
 for (const [label, overlapping] of [
