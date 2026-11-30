@@ -6,6 +6,7 @@ mod ddi;
 mod display;
 mod gesture;
 mod installation;
+mod lock_state;
 mod pair_host;
 mod passcode;
 mod pasteboard;
@@ -1330,6 +1331,7 @@ async fn enter_passcode(
     rsd: &mut RsdHandshake,
     passcode: &str,
 ) -> Result<Value> {
+    let baseline = lock_state::before(&mut lock_state::Device { adapter, rsd }).await;
     let mut phone = LockScreen {
         adapter,
         rsd,
@@ -1347,18 +1349,25 @@ async fn enter_passcode(
         }
         Err(passcode::Failure::Failed(error)) => return Err(error),
     };
-    cleanup?;
+    // Keyboard removal happens after the input receipt. Its failure cannot undo the keystrokes.
+    if cleanup.is_err() {
+        trace("passcode keyboard cleanup failed");
+    }
+    let unlocked = lock_state::verified(&mut lock_state::Device { adapter, rsd }, baseline).await;
     let return_pressed = typed.return_pressed;
-    let instruction = if typed.needs_return && !return_pressed {
-        "The passcode was typed on the lock screen, but Return was not pressed because the lock screen was no longer confirmed in front. Check the screen before reporting success; do not automatically retry."
+    let instruction = if unlocked {
+        "The device no longer requires its passcode. It is unlocked. Do not automatically retry."
+    } else if typed.needs_return && !return_pressed {
+        "The passcode was typed. Return was skipped because the lock screen was no longer confirmed in front. Unlock status is unknown. Do not automatically retry."
     } else {
-        "The passcode was typed on the lock screen. Check the screen for the result before reporting success; do not automatically retry."
+        "The passcode was typed on the lock screen. Unlock status is unknown. Do not automatically retry."
     };
     Ok(json!({
         "sent": true,
         "return_pressed": return_pressed,
         "screen_change_verified": false,
-        "unlock_verified": false,
+        "unlock_verified": unlocked,
+        "unlock_status": if unlocked { "unlocked" } else { "unknown" },
         "instruction": instruction
     }))
 }

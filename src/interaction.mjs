@@ -574,7 +574,15 @@ export async function interaction(ctx, name, args) {
     case 'enter_passcode': {
       const passcode = await readPasscode(ctx.id);
       if (!passcode) throw new Error(noPasscodeMessage);
-      return ctx.input({ op: 'enter_passcode', passcode });
+      const result = await ctx.input({ op: 'enter_passcode', passcode });
+      if (result.outcome === 'unknown') {
+        return { ...result, unlock_status: 'unknown', instruction: 'Delivery is uncertain. Inspect the screen. Do not automatically retry.' };
+      }
+      // Older helpers return only the verification boolean.
+      if (result.sent && !result.unlock_status) {
+        return { ...result, unlock_status: result.unlock_verified === true ? 'unlocked' : 'unknown' };
+      }
+      return result;
     }
     case 'press_button': return ctx.input({ op: 'button', button: args.button });
     case 'hide_keyboard': {
