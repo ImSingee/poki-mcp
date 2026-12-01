@@ -111,10 +111,15 @@ test('enter_passcode sends the saved passcode to the helper, and no reply or log
   assert.equal(device.passcode_saved, true);
   const reply = data(await call('enter_passcode', { device: 'wireless-27' }));
   assert.equal(reply.sent, true);
+  // This helper predates the lock-state probe. A sent input still has an explicit unknown result.
+  assert.equal(reply.unlock_status, 'unknown');
+  assert.match(reply.instruction, /do not automatically retry/i);
   assert.ok(!JSON.stringify(reply).includes(passcode), 'the reply never carries the passcode');
   // The helper received it in its request over the local socket: never on argv or the environment.
   const events = await f.events();
-  const entered = events.find(e => e.remote === 'enter_passcode');
+  const attempts = events.filter(e => e.remote === 'enter_passcode');
+  assert.equal(attempts.length, 1);
+  const [entered] = attempts;
   assert.equal(entered.request.passcode, passcode);
   assert.ok(!entered.args?.some(arg => arg.includes(passcode)), 'never on the helper\'s command line');
   // Not in the call log either.
@@ -124,6 +129,47 @@ test('enter_passcode sends the saved passcode to the helper, and no reply or log
   // Not in the daemon's own log.
   const daemonLog = await readFile(join(f.dir, 'state/daemon.log'), 'utf8').catch(() => '');
   assert.ok(!daemonLog.includes(passcode), 'daemon.log never carries the passcode');
+});
+
+test('unlock status and foreground app text reach the caller independently, with one input per call', async t => {
+  const f = await fixture(t);
+  await savePasscode('fixture-phone', 'test-only', { stateDir: join(f.dir, 'state') });
+  for (const verified of [true, false]) {
+    await f.set({
+      bundleId: 'com.example.notes', label: 'Recording details',
+      inputReply: { sent: true, return_pressed: true, unlock_verified: verified, unlock_status: verified ? 'unlocked' : 'unknown' },
+    });
+    const result = await f.call('enter_passcode');
+    assert.ok(!result.isError, JSON.stringify(result));
+    const reply = JSON.parse(result.content[0].text);
+    assert.equal(reply.sent, true);
+    assert.equal(reply.return_pressed, true);
+    assert.equal(reply.unlock_status, verified ? 'unlocked' : 'unknown');
+    assert.equal(reply.screen.foreground, 'com.example.notes');
+    assert.match(reply.screen.text.join(' '), /Recording details/);
+  }
+  assert.equal((await f.events()).filter(e => e.op === 'enter_passcode').length, 2);
+});
+
+test('screen readback failure preserves the unlock receipt and uncertain delivery never repeats input', async t => {
+  const f = await fixture(t);
+  await savePasscode('fixture-phone', 'test-only', { stateDir: join(f.dir, 'state') });
+  await f.set({ axUnavailable: true, ocrUnavailable: true, inputReply: { sent: true, unlock_status: 'unlocked', unlock_verified: true } });
+  const confirmed = await f.call('enter_passcode');
+  assert.ok(!confirmed.isError, JSON.stringify(confirmed));
+  const receipt = JSON.parse(confirmed.content[0].text);
+  assert.equal(receipt.sent, true);
+  assert.equal(receipt.unlock_status, 'unlocked');
+  assert.match(receipt.screen.unavailable, /Text recognition unavailable/);
+  assert.equal((await f.events()).filter(e => e.op === 'enter_passcode').length, 1);
+
+  await f.set({ inputError: true });
+  const uncertain = await f.call('enter_passcode');
+  assert.equal(uncertain.isError, true);
+  const error = JSON.parse(uncertain.content[0].text);
+  assert.equal(error.unlock_status, 'unknown');
+  assert.match(error.instruction, /Do not automatically retry/);
+  assert.equal((await f.events()).filter(e => e.op === 'enter_passcode').length, 2);
 });
 
 test('a refusal from the helper passes through without the passcode, and nothing was entered', async t => {
