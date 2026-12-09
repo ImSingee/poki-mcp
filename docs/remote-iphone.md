@@ -65,29 +65,50 @@ Setup saves the host name rather than resolving it once to an IP. A new control
 connection resolves that name through the system resolver, including after a
 dead tunnel is discarded. This uses the existing adapter/RSD health checks;
 changing DNS answers alone never invalidates an established tunnel.
-No helper restart or new USB pairing is needed for subsequent address changes.
 Reads or inputs known not to have been sent can
 recover through the existing bounded retry; uncertain inputs are never replayed.
 An explicit `reconnect_device` also creates a fresh control connection to resolve
 the Bonjour name again. A working tunnel remains usable if that replacement fails.
 
-Existing numeric-IP configurations remain unchanged. To opt in, rerun setup
-with the name while the trusted phone is connected over USB, after calling
-`disconnect_device` with that device's ID to end its old helper. Existing valid
-pairing records are reused. The name must still be advertised and reachable:
-this does not discover renamed hosts, follow changed service ports, scan all
-phones automatically, or make Bonjour work across different networks. Keep an
-explicit Tailscale address for cross-network operation.
+The configured `host` and `port` are only a connection cache. The pairing record
+and the device UDID are the device identity. When a fresh connection to the
+cache fails, Poki browses `_remotepairing._tcp` itself with multicast DNS and
+uses the advertisement's SRV host and port together with its A/AAAA addresses.
+This direct mDNS query works on Linux without Avahi or another system discovery
+daemon; the network still has to deliver multicast traffic. Poki prefers a
+service whose `authTag` matches the device altIRK in the saved pairing record,
+but Bonjour data never proves identity by itself. An endpoint replaces the cache
+only after the saved pairing record passes pair-verify there, the encrypted
+tunnel and RSD handshake complete, and the handshake reports the configured
+UDID. A same-name device, the old IP address, or an open TCP port is not enough.
+
+After a verified endpoint changes, only that device's RemotePairing helper is
+replaced so it reloads the cache. The MCP service and other device helpers keep
+running, the pairing record is not deleted, and no new pairing is started. This
+covers changed ports as well as changed addresses, including numeric-IP
+configurations and renamed Bonjour hosts. Bonjour does not cross Tailscale or
+most routed networks, so a cross-network endpoint still has to be reachable or
+updated another way; the failure then says which discovery stage failed.
+
+Existing configurations do not need to be rewritten merely to opt in. Keeping a
+`.local` name remains useful on a LAN because ordinary reconnects can resolve a
+changed address before a full rediscovery is needed. Manual browsing with
+`dns-sd` is still useful when diagnosing why no advertisement reached the host.
 
 ### When remote pairing is unreachable
 
 `Remote pairing is unreachable` means the helper could not open a TCP connection
 to the configured host and port. It fails before any pairing check or tunnel
-handshake. The message lists each address the host resolved to, its interface
-for IPv6 link-local addresses, and the error macOS returned for it:
+handshake. Poki then attempts the verified Bonjour rediscovery described above;
+if that also fails, the error distinguishes no discovered `_remotepairing._tcp`
+service, candidates that rejected the saved pairing record or device identity,
+and a reachable endpoint whose device services did not become ready. The original
+dial message lists each address the host resolved to, its interface for IPv6
+link-local addresses, and the error macOS returned for it:
 
 - `Connection refused`: the address answered, but nothing accepted the port.
-  Check the advertised port with `dns-sd -L`.
+  When rediscovery cannot correct it, check the advertised host and port with
+  `dns-sd -L`.
 - `No route to host` or `did not resolve` for a LAN address or `.local` name
   can mean that the Mac sent the connection through an interface that cannot
   reach the phone, or that macOS Local Network privacy blocked the helper. macOS 15 and later grant
@@ -111,7 +132,7 @@ pid: stop both, and the next call starts them again from the current app.
 
 Supported paths are screenshots, accessibility observations, app listing and launch, touches and gestures, keyboard events, and verified text input through Poki's existing clipboard/field verification flow. Clipboard restoration is reported separately; an unavailable snapshot means the prior clipboard cannot be restored.
 
-The native connection helper is independent of MCP clients and the Poki daemon. Closing a client or restarting the daemon with the same native binary preserves an idle phone connection. After a native binary change, the new daemon asks the old helper to disconnect before opening a tunnel with the updated binary. Helpers started before build tracking are replaced once. The private local socket is under `/tmp/poki-remote-<uid>`; it exposes no network listener. Pairing keys remain in the state directory; ephemeral tunnel keys are not saved.
+The native connection helper is independent of MCP clients and the Poki daemon. Closing a client or restarting the daemon with the same native binary and device configuration preserves an idle phone connection. After a native binary or cached endpoint change, the new daemon asks that device's old helper to disconnect before opening a tunnel with the updated configuration. Helpers started before build tracking are replaced once. The private local socket is under `/tmp/poki-remote-<uid>`; it exposes no network listener. Pairing keys remain in the state directory; ephemeral tunnel keys are not saved.
 
 `reconnect_device` attempts a replacement tunnel before dropping a working one. It never repeats a previous input. If an operation loses its response, inspect the screen before retrying. `disconnect_device` explicitly closes the helper and phone connection. Cancelling an observation abandons only that request. The helper finishes the read and discards its response. Cancelling an input drops the in-flight operation without replaying it or closing the shared tunnel. Some input may already have reached the phone; inspect the screen before retrying. The helper processes one request at a time, so later operations cannot overtake a draining read.
 
@@ -139,7 +160,7 @@ If the first connection reports that the saved pairing record did not verify, re
 
 ## Verification status
 
-See [LAN Bonjour recovery checks](verification/lan-bonjour-recovery.md) for the address-change experiments and their limits.
+See [LAN Bonjour recovery checks](verification/lan-bonjour-recovery.md) for the earlier address-change experiments and their limits, and [RemotePairing endpoint rediscovery checks](verification/remotepairing-endpoint-rediscovery.md) for verified port/address cache recovery.
 
 The initial transport checks used an iPhone17,1 running iOS 27.3 on 2026-11-06, before the cancellation fix:
 

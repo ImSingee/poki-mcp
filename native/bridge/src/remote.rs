@@ -7,11 +7,13 @@ use super::{
 use std::sync::Arc;
 use idevice::{
     remote_pairing::{
-        RemotePairingClient, RpPairingFile, RpPairingSocket, connect_tls_psk_tunnel_native,
+        PeerDevice, RemotePairingClient, RpPairingFile, RpPairingSocket,
+        connect_tls_psk_tunnel_native,
     },
     rsd::RsdHandshake,
     tcp::handle::AdapterHandle,
 };
+use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -24,7 +26,7 @@ use tokio::{
     net::TcpStream,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Config {
     id: String,
     host: String,
@@ -58,6 +60,32 @@ impl Control {
         endpoint.set_port(port);
         TcpStream::connect(endpoint).await
     }
+}
+
+/// A fresh RemotePairing connection could not be established. Nothing later in the request ran,
+/// so the daemon may rediscover the endpoint and retry an operation that was otherwise safe to retry.
+struct RemoteConnectionFailure(Box<dyn std::error::Error + Send + Sync>);
+
+impl std::fmt::Debug for RemoteConnectionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl std::fmt::Display for RemoteConnectionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for RemoteConnectionFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.0)
+    }
+}
+
+fn remote_connection_failed(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    error.downcast_ref::<RemoteConnectionFailure>().is_some()
 }
 
 enum Transport {
@@ -619,7 +647,12 @@ impl Session {
         if connected.is_err() {
             self.control = None;
         }
-        connected
+        match connected {
+            Err(error) if matches!(self.transport, Transport::Remote(_)) => {
+                Err(RemoteConnectionFailure(error).into())
+            }
+            connected => connected,
+        }
     }
 }
 
@@ -632,6 +665,11 @@ struct DialFailure {
     host_unreachable: bool,
 }
 
+/// One address either accepts or rejects TCP quickly on a LAN or tailnet. Without a bound here,
+/// a stale link-local address can consume the whole 25-second session budget before Bonjour
+/// rediscovery even starts.
+const TCP_CONNECT: Duration = Duration::from_secs(5);
+
 async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, DialFailure> {
     let failed = |attempts| DialFailure {
         attempts,
@@ -643,12 +681,17 @@ async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, DialFailu
     let mut attempts = Vec::new();
     let mut host_unreachable = false;
     for address in addresses {
-        match TcpStream::connect(address).await {
-            Ok(socket) => return Ok(socket),
-            Err(error) => {
+        match tokio::time::timeout(TCP_CONNECT, TcpStream::connect(address)).await {
+            Ok(Ok(socket)) => return Ok(socket),
+            Ok(Err(error)) => {
                 host_unreachable |= error.raw_os_error() == Some(libc::EHOSTUNREACH);
                 attempts.push(format!("{}: {error}", endpoint(address)));
             }
+            Err(_) => attempts.push(format!(
+                "{}: connecting timed out after {} seconds",
+                endpoint(address),
+                TCP_CONNECT.as_secs()
+            )),
         }
     }
     if attempts.is_empty() {
@@ -719,6 +762,7 @@ fn unsent_reply(
     action: &Request,
     error: Box<dyn std::error::Error + Send + Sync>,
 ) -> Result<Value> {
+    let connection_failed = remote_connection_failed(error.as_ref());
     match action {
         Request::LaunchApp(_) => Ok(super::apps::not_sent(error)),
         Request::Configuration { .. } => Err(error),
@@ -741,6 +785,8 @@ fn unsent_reply(
                 .is_some_and(|error| error.0.is::<NoDisplayService>())
             {
                 reply["reason"] = "display_service_missing".into();
+            } else if connection_failed {
+                reply["reason"] = "remote_connection_failed".into();
             }
             Ok(reply)
         }
@@ -763,6 +809,349 @@ fn refused_reply(
             json!({"isError":true,"outcome":"not_sent","stop_reason":"error","sent":false,"screen_change_verified":false,"error":error.to_string(),"instruction":"Nothing was sent to the iPhone: the helper refused this request before any input. Correct the request before retrying."}),
         ),
     }
+}
+
+/// The Bonjour service iOS advertises for an already paired RemotePairing device.
+/// Poki queries it directly over multicast DNS; Linux does not need Avahi or another
+/// system discovery daemon for this recovery path.
+const REMOTE_PAIRING_SERVICE_TYPE: &str = "_remotepairing._tcp.local.";
+/// Maximum browse window after a cached endpoint fails. Responses usually arrive in a few
+/// milliseconds on a LAN, but multicast answers can be lost; this covers the query
+/// retransmissions mDNS-sd sends through the seventh second. When the pairing record has an
+/// altIRK, browsing stops as soon as its cryptographically matching advertisement resolves.
+const REDISCOVERY_BROWSE: Duration = Duration::from_secs(8);
+/// Each candidate must pair-verify, open a tunnel, finish RSD and match the configured UDID
+/// within this time. Several candidates share REDISCOVERY_TOTAL.
+const REDISCOVERY_VERIFY: Duration = Duration::from_secs(8);
+const REDISCOVERY_TOTAL: Duration = Duration::from_secs(24);
+const REDISCOVERY_MAX_CANDIDATES: usize = 12;
+
+#[derive(Clone)]
+struct DiscoveryCandidate {
+    host: String,
+    port: u16,
+    bonjour_host: String,
+    authenticated: bool,
+}
+
+fn host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn authenticated_service(service: &mdns_sd::ResolvedService, alt_irk: Option<&[u8]>) -> bool {
+    let identifier = service.get_property_val_str("identifier");
+    let auth_tag = service.get_property_val_str("authTag");
+    match (alt_irk, identifier, auth_tag) {
+        (Some(alt_irk), Some(identifier), Some(auth_tag)) => {
+            PeerDevice::validate_auth_tag(alt_irk, identifier, auth_tag)
+        }
+        _ => false,
+    }
+}
+
+/// Resolved services by full name. Browsing is bounded even when nothing answers; shutdown is
+/// bounded too so recovery cannot hang inside the mDNS daemon. A resolved advertisement whose
+/// authTag matches the pairing record ends the window early: it is the candidate recovery needs,
+/// and waiting for the whole window would only add latency. Its endpoint is still verified by
+/// pair-verify, tunnel/RSD and UDID before it is cached.
+async fn browse_remote_pairing(alt_irk: Option<&[u8]>) -> Result<Vec<mdns_sd::ResolvedService>> {
+    let mdns = ServiceDaemon::new()?;
+    let receiver = mdns.browse(REMOTE_PAIRING_SERVICE_TYPE)?;
+    let deadline = tokio::time::Instant::now() + REDISCOVERY_BROWSE;
+    let mut services = std::collections::HashMap::new();
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match tokio::time::timeout_at(deadline, receiver.recv_async()).await {
+            Ok(Ok(ServiceEvent::ServiceResolved(service))) => {
+                let authenticated = authenticated_service(&service, alt_irk);
+                services.insert(service.fullname.clone(), (*service).clone());
+                if authenticated {
+                    break;
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    if let Ok(done) = mdns.shutdown() {
+        let _ =
+            tokio::task::spawn_blocking(move || done.recv_timeout(Duration::from_secs(2))).await;
+    }
+    Ok(services.into_values().collect())
+}
+
+/// Addresses in the order worth trying: ordinary IPv4 first, then global IPv6, then scoped
+/// link-local IPv6. The `.local` SRV host is only a fallback: relying on the system resolver
+/// would reintroduce the Avahi dependency this direct mDNS recovery avoids.
+fn candidate_hosts(service: &mdns_sd::ResolvedService) -> Vec<String> {
+    let rank = |address: &&mdns_sd::ScopedIp| {
+        if address.is_loopback() {
+            3
+        } else if address.is_ipv4() {
+            0
+        } else if matches!(address.to_ip_addr(), IpAddr::V6(ip) if ip.is_unicast_link_local()) {
+            2
+        } else {
+            1
+        }
+    };
+    let mut addresses: Vec<_> = service.addresses.iter().collect();
+    addresses.sort_by_key(rank);
+    let mut hosts = Vec::new();
+    for address in addresses {
+        let host = address.to_string();
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    if hosts.is_empty() && !service.host.is_empty() {
+        hosts.push(service.host.trim_end_matches('.').to_string());
+    }
+    hosts
+}
+
+/// Bonjour data selects candidates; it never authenticates them. `authenticated` means the
+/// advertisement's authTag matched the device altIRK stored in the existing pairing record, so
+/// it is tried first. Even then the endpoint is cached only after pair-verify, tunnel/RSD and
+/// the configured UDID all succeed. Without altIRK every advertised device remains only a
+/// candidate and is contacted in turn; wrong devices reject the pairing record cryptographically.
+fn discovery_candidates(
+    services: &[mdns_sd::ResolvedService],
+    alt_irk: Option<&[u8]>,
+    current_host: &str,
+) -> Vec<DiscoveryCandidate> {
+    let mut candidates: Vec<DiscoveryCandidate> = Vec::new();
+    for service in services {
+        let authenticated = authenticated_service(service, alt_irk);
+        for host in candidate_hosts(service) {
+            if let Some(existing) = candidates
+                .iter_mut()
+                .find(|candidate| candidate.host == host && candidate.port == service.port)
+            {
+                // The same endpoint can appear in overlapping resolutions; one authenticated
+                // advertisement is enough to try it before unauthenticated endpoints.
+                existing.authenticated |= authenticated;
+                continue;
+            }
+            candidates.push(DiscoveryCandidate {
+                host,
+                port: service.port,
+                bonjour_host: service.host.trim_end_matches('.').to_string(),
+                authenticated,
+            });
+        }
+    }
+    candidates.sort_by_key(|candidate| {
+        (
+            !candidate.authenticated,
+            candidate.host != current_host,
+            candidate.host.contains('%'),
+        )
+    });
+    candidates.truncate(REDISCOVERY_MAX_CANDIDATES);
+    candidates
+}
+
+/// The production connection check itself, run against one candidate endpoint. A TCP connect
+/// or pair-verify alone is not enough: the tunnel, RSD handshake and configured UDID must all
+/// succeed before the endpoint may replace the cache.
+async fn verify_candidate(config: &Config, candidate: &DiscoveryCandidate) -> Result<()> {
+    let mut trial = config.clone();
+    trial.host = candidate.host.clone();
+    trial.port = candidate.port;
+    let mut session = Session {
+        transport: Transport::Remote(trial),
+        control: None,
+        connection: None,
+        stream: Streaming::default(),
+    };
+    session.connect().await
+}
+
+fn pair_verify_failed(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    error
+        .downcast_ref::<idevice::IdeviceError>()
+        .is_some_and(|error| {
+            matches!(
+                error,
+                idevice::IdeviceError::RemotePairing(
+                    idevice::remote_pairing::errors::RemotePairingError::PairVerifyFailed
+                )
+            )
+        })
+}
+
+fn validation_stage(error: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+    let text = error.to_string();
+    if pair_verify_failed(error)
+        || text == "Remote device identity does not match the configured iPhone"
+    {
+        "pairing_verification_failed"
+    } else if text.starts_with("Remote pairing is unreachable") {
+        "endpoint_unreachable"
+    } else {
+        "service_not_ready"
+    }
+}
+
+fn write_config_cache(path: &str, host: &str, port: u16) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut config: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    config["host"] = host.into();
+    config["port"] = port.into();
+    let temporary = format!("{path}.{}.tmp", std::process::id());
+    std::fs::write(&temporary, serde_json::to_vec(&config)?)?;
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+fn failure_reason(attempts: &[Value]) -> &'static str {
+    let stage = |wanted| {
+        attempts
+            .iter()
+            .any(|attempt| attempt["stage"].as_str() == Some(wanted))
+    };
+    if stage("service_not_ready") {
+        "service_not_ready"
+    } else if stage("pairing_verification_failed") {
+        "pairing_verification_failed"
+    } else if stage("endpoint_timeout") {
+        "endpoint_timeout"
+    } else {
+        "endpoint_unreachable"
+    }
+}
+
+fn failure_message(reason: &str, authenticated_candidates: usize, alt_irk: bool) -> String {
+    let mut message = match reason {
+        "service_not_ready" => "A Bonjour candidate was reached, but its device services were not ready after the saved pairing record was verified.".to_string(),
+        "pairing_verification_failed" => "Bonjour services were discovered, but none accepted the saved RemotePairing record. The pairing may have been removed on the iPhone; no new pairing was started.".to_string(),
+        "endpoint_timeout" => "Bonjour services were discovered, but connecting to their current endpoints timed out.".to_string(),
+        _ => "Bonjour services were discovered, but none of their current endpoints accepted a TCP connection.".to_string(),
+    };
+    if authenticated_candidates == 0 {
+        message.push_str(if alt_irk {
+            " No advertisement matched the pairing record's Bonjour identity; neither a matching device name nor a matching address was treated as proof of identity."
+        } else {
+            " This pairing record has no device altIRK, so advertisements could not be prefiltered; pair-verify remained mandatory before caching any endpoint."
+        });
+    }
+    message
+}
+
+/// Rediscovers one registered RemotePairing device and updates only its connection cache.
+/// The pairing record remains the identity: this command never starts pairing and never deletes
+/// a record that candidates reject. It prints a JSON report for the daemon, including why no
+/// cache update was safe when `rediscovered` is false.
+pub async fn rediscover(path: &str) -> Result<Value> {
+    let bytes = std::fs::read(path)?;
+    let config: Config = serde_json::from_slice(&bytes)?;
+    let pairing_bytes = std::fs::read(&config.pairing_file)?;
+    let pairing = RpPairingFile::from_bytes(&pairing_bytes)?;
+    let alt_irk = pairing.alt_irk().map(ToOwned::to_owned);
+
+    let services = match browse_remote_pairing(alt_irk.as_deref()).await {
+        Ok(services) => services,
+        Err(error) => {
+            return Ok(json!({
+                "rediscovered": false,
+                "reason": "bonjour_unavailable",
+                "error": format!("Bonjour discovery could not run: {error}. Poki queries multicast DNS directly and does not require Avahi; check that multicast traffic and UDP port 5353 are not blocked."),
+            }));
+        }
+    };
+    if services.is_empty() {
+        return Ok(json!({
+            "rediscovered": false,
+            "reason": "no_bonjour_service",
+            "error": "No _remotepairing._tcp Bonjour service was discovered. Keep the iPhone unlocked on the same LAN as this host; Bonjour does not cross Tailscale or most routed networks.",
+            "services": 0,
+        }));
+    }
+
+    let candidates = discovery_candidates(&services, alt_irk.as_deref(), &config.host);
+    if candidates.is_empty() {
+        return Ok(json!({
+            "rediscovered": false,
+            "reason": "no_usable_bonjour_endpoint",
+            "error": format!("{} _remotepairing._tcp Bonjour service(s) were discovered, but none had a usable SRV host, port and address.", services.len()),
+            "services": services.len(),
+        }));
+    }
+
+    let authenticated = candidates
+        .iter()
+        .filter(|candidate| candidate.authenticated)
+        .count();
+    let deadline = tokio::time::Instant::now() + REDISCOVERY_TOTAL;
+    let mut attempts = Vec::new();
+    for candidate in &candidates {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        let endpoint = host_port(&candidate.host, candidate.port);
+        let verify_until =
+            std::cmp::min(tokio::time::Instant::now() + REDISCOVERY_VERIFY, deadline);
+        let validation =
+            tokio::time::timeout_at(verify_until, verify_candidate(&config, candidate)).await;
+        match validation {
+            Ok(Ok(())) => {
+                write_config_cache(path, &candidate.host, candidate.port)?;
+                return Ok(json!({
+                    "rediscovered": true,
+                    "host": candidate.host,
+                    "port": candidate.port,
+                    "bonjour_host": candidate.bonjour_host,
+                    "identity": if candidate.authenticated { "bonjour_auth_tag_and_pair_verify" } else { "pair_verify" },
+                    "services": services.len(),
+                    "candidates": candidates.len(),
+                    "attempts": attempts.len() + 1,
+                }));
+            }
+            Ok(Err(error)) => {
+                attempts.push(json!({
+                    "endpoint": endpoint,
+                    "stage": validation_stage(error.as_ref()),
+                    "error": error.to_string(),
+                }));
+            }
+            Err(_) => {
+                attempts.push(json!({
+                    "endpoint": endpoint,
+                    "stage": "endpoint_timeout",
+                    "error": "Connecting to this endpoint timed out before its device services were ready.",
+                }));
+            }
+        }
+    }
+
+    let reason = if attempts.is_empty() {
+        "verification_incomplete"
+    } else {
+        failure_reason(&attempts)
+    };
+    let error = if attempts.is_empty() {
+        "Bonjour candidates were discovered, but verification did not finish within the recovery time limit.".to_string()
+    } else {
+        failure_message(reason, authenticated, alt_irk.is_some())
+    };
+    Ok(json!({
+        "rediscovered": false,
+        "reason": reason,
+        "error": error,
+        "services": services.len(),
+        "candidates": candidates.len(),
+        "authenticated_candidates": authenticated,
+        "attempts": attempts,
+    }))
 }
 
 fn pairing_sending_host(bytes: &[u8]) -> Option<String> {
@@ -791,7 +1180,13 @@ async fn reply(session: &mut Session, line: &str) -> Value {
             Err(e) => Err(e.into()),
         }
     };
-    response.unwrap_or_else(|e| json!({"isError":true,"transport_error":true,"error":e.to_string(),"screen_change_verified":false}))
+    response.unwrap_or_else(|e| {
+        let mut reply = json!({"isError":true,"transport_error":true,"error":e.to_string(),"screen_change_verified":false});
+        if remote_connection_failed(e.as_ref()) {
+            reply["reason"] = "remote_connection_failed".into();
+        }
+        reply
+    })
 }
 
 /// How long the input media session stays open after the last input while nobody watches the
@@ -939,6 +1334,8 @@ async fn subscribe(
             let mut reply = json!({"isError":true,"subscribed":false,"error":error.to_string()});
             if error.is::<NoDisplayService>() {
                 reply["reason"] = "display_service_missing".into();
+            } else if remote_connection_failed(error.as_ref()) {
+                reply["reason"] = "remote_connection_failed".into();
             }
             reply
         }
@@ -1139,6 +1536,90 @@ pub(super) mod tests {
             tap["instruction"],
             "Nothing reached the iPhone. Keep it connected and unlocked, then retry."
         );
+    }
+
+    fn resolved_service(
+        port: u16,
+        addresses: &[&str],
+        identifier: &str,
+        auth_tag: &str,
+    ) -> mdns_sd::ResolvedService {
+        let mut properties = HashMap::new();
+        properties.insert("identifier".to_string(), identifier.to_string());
+        properties.insert("authTag".to_string(), auth_tag.to_string());
+        mdns_sd::ServiceInfo::new(
+            REMOTE_PAIRING_SERVICE_TYPE,
+            "fixture",
+            "fixture.local.",
+            addresses,
+            port,
+            properties,
+        )
+        .unwrap()
+        .as_resolved_service()
+    }
+
+    #[test]
+    fn rediscovery_prefers_the_cryptographically_matching_advertisement_and_dedupes_endpoints() {
+        // Fixed vector from idevice's remote pairing tests.
+        let alt_irk = [
+            50, 10, 122, 100, 99, 243, 92, 205, 164, 187, 214, 235, 227, 171, 236, 139,
+        ];
+        let identifier = "2BE6E510-0325-4365-923E-B14C6F57DB3A";
+        let good = resolved_service(60293, &["192.0.2.10"], identifier, "kXjlTr2l");
+        let mut duplicate = good.clone();
+        duplicate.txt_properties =
+            resolved_service(60293, &["192.0.2.10"], identifier, "AAAAAAA").txt_properties;
+        let wrong = resolved_service(49152, &["192.0.2.11"], identifier, "AAAAAAA");
+        let candidates = discovery_candidates(&[wrong, duplicate, good], Some(&alt_irk), "192.0.2.11");
+        assert_eq!(candidates.len(), 2, "the same host and port is tried once");
+        assert_eq!(candidates[0].host, "192.0.2.10");
+        assert_eq!(candidates[0].port, 60293);
+        assert!(candidates[0].authenticated);
+        assert_eq!(candidates[1].host, "192.0.2.11");
+        assert!(!candidates[1].authenticated);
+    }
+
+    #[test]
+    fn rediscovery_without_an_altirk_still_leaves_pair_verify_as_the_identity_check() {
+        let service = resolved_service(60293, &["192.0.2.10"], "any-identifier", "kXjlTr2l");
+        let candidates = discovery_candidates(&[service], None, "192.0.2.10");
+        assert_eq!(candidates.len(), 1);
+        assert!(!candidates[0].authenticated);
+    }
+
+    #[test]
+    fn rediscovery_diagnosis_prioritizes_a_reached_but_unready_device_service() {
+        let attempts = vec![
+            json!({"stage":"endpoint_unreachable"}),
+            json!({"stage":"pairing_verification_failed"}),
+            json!({"stage":"service_not_ready"}),
+        ];
+        assert_eq!(failure_reason(&attempts), "service_not_ready");
+        assert_eq!(failure_reason(&attempts[..2]), "pairing_verification_failed");
+        assert_eq!(failure_reason(&attempts[..1]), "endpoint_unreachable");
+    }
+
+    #[test]
+    fn rediscovery_cache_rewrite_preserves_pairing_identity_and_unrelated_fields() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("poki-rediscovery-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"id":"phone","host":"192.0.2.10","port":49152,"pairing_file":"/pairing.plist","unrelated":true}"#,
+        )
+        .unwrap();
+        write_config_cache(path.to_str().unwrap(), "192.0.2.10", 60293).unwrap();
+        let rewritten: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(rewritten["id"], "phone");
+        assert_eq!(rewritten["pairing_file"], "/pairing.plist");
+        assert_eq!(rewritten["unrelated"], true);
+        assert_eq!(rewritten["host"], "192.0.2.10");
+        assert_eq!(rewritten["port"], 60293);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     thread_local! {

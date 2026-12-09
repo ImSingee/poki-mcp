@@ -54,25 +54,27 @@ async function connectIfRunning(path) {
   catch (error) { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error; }
 }
 
-// A remote socket outlives its daemon. Record which binary created that particular socket so
-// the next daemon can keep its tunnel across ordinary restarts and retire a pre-upgrade helper.
+// A remote socket outlives its daemon. Record which binary and configuration created that
+// particular socket so the next daemon can keep its tunnel across ordinary restarts, while a
+// pre-upgrade helper or one still holding an overridden endpoint is retired.
 let nativeDigest;
-async function remoteBuildStamp(path) {
+async function remoteBuildStamp(path, configPath) {
   const socket = await lstat(path, { bigint: true }).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
   if (!socket) return;
   nativeDigest ??= readFile(pokiNative).then(bytes => createHash('sha256').update(bytes).digest('hex'))
     .catch(error => { nativeDigest = undefined; throw error; });
-  return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}`;
+  const configDigest = configPath ? await readFile(configPath).then(bytes => createHash('sha256').update(bytes).digest('hex'), () => 'unreadable') : 'untracked';
+  return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}:${configDigest}`;
 }
 
-export async function recordRemoteBuild(path) {
-  await writeFile(path + '.build', await remoteBuildStamp(path), { mode: 0o600 });
+export async function recordRemoteBuild(path, configPath) {
+  await writeFile(path + '.build', await remoteBuildStamp(path, configPath), { mode: 0o600 });
 }
 
-async function currentRemoteHelper(path) {
-  const stamp = await remoteBuildStamp(path);
+async function currentRemoteHelper(path, configPath) {
+  const stamp = await remoteBuildStamp(path, configPath);
   if (!stamp) return false;
   const recorded = await readFile(path + '.build', 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -180,7 +182,7 @@ function askToDisconnect(socket, path, timeoutMs) {
 async function socketFor(target) {
   if (!target.remote && closing) throw new Error('Local native helpers are shutting down.');
   const path = await socketPath(target);
-  if (!starting.has(path) && (!target.remote || await currentRemoteHelper(path))) {
+  if (!starting.has(path) && (!target.remote || await currentRemoteHelper(path, target.remote))) {
     const socket = await connectIfRunning(path);
     if (socket) return { socket, path };
   }
@@ -188,7 +190,7 @@ async function socketFor(target) {
     const started = (async () => {
       if (target.remote) {
         // Another caller may already have completed the replacement during the first check.
-        const current = await currentRemoteHelper(path);
+        const current = await currentRemoteHelper(path, target.remote);
         const socket = await connectIfRunning(path);
         if (socket) {
           if (current) { socket.destroy(); return; }
@@ -233,13 +235,91 @@ async function socketFor(target) {
           lines.once('line', line => { if (line === '{"ready":true}') done(); else done(new Error('Invalid remote helper greeting.')); });
         });
       } finally { lines.close(); child.stdout.destroy(); child.unref(); }
-      if (target.remote) await recordRemoteBuild(path);
+      if (target.remote) await recordRemoteBuild(path, target.remote);
     })();
     starting.set(path, started);
     started.finally(() => starting.delete(path)).catch(() => {});
   }
   await starting.get(path);
   return { socket: await connect(path), path };
+}
+
+// Remote recovery is keyed by the device configuration: every concurrent caller whose helper
+// failed for the same endpoint shares one mDNS recovery. The cache file itself is updated only by
+// the native command after pair-verify and the RSD/device-identity handshake have succeeded.
+const recovering = new Map();
+
+async function remoteEndpoint(configPath) {
+  try {
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    return { host: config.host, port: config.port };
+  } catch { return {}; }
+}
+
+function endpointChanged(before, result) {
+  return result.rediscovered === true && (before.host !== result.host || before.port !== result.port);
+}
+
+function recoveryError(failure, result, detail) {
+  const message = detail ?? result?.error;
+  const error = new Error(message ? `${failure.message}
+RemotePairing rediscovery: ${message}` : failure.message);
+  error.reason = result?.reason ?? 'rediscovery_failed';
+  error.cause = failure;
+  return error;
+}
+
+async function rediscoverRemote(target, failure) {
+  let task = recovering.get(target.remote);
+  if (!task) {
+    task = (async () => {
+      const before = await remoteEndpoint(target.remote);
+      let result;
+      try {
+        const { stdout, stderr } = await execFileAsync(pokiNative, ['--rediscover-remote', target.remote], { timeout: 40000, maxBuffer: 1024 * 1024 });
+        try { result = JSON.parse(stdout); }
+        catch { throw new Error(`The native rediscovery command returned invalid output.${stderr ? `\nHelper stderr:\n${stderr.trim()}` : ''}`); }
+      } catch (error) {
+        if (!result) {
+          const detail = [error.stderr, error.stdout, error.message].filter(Boolean).join('\n').trim();
+          return { rediscovered: false, reason: 'rediscovery_command_failed', error: `The native rediscovery command failed: ${detail}` };
+        }
+      }
+      if (result.rediscovered === true) {
+        result.endpoint_changed = endpointChanged(before, result);
+        // Reloading the configuration requires replacing this device's helper. The old helper is
+        // independent and may outlive the daemon, so restarting Poki alone has never been enough.
+        try {
+          const prepared = await socketFor(target);
+          // The connection proves the replacement is accepting clients. Read its greeting before
+          // closing so the helper is not handed a reset while it is still writing that greeting.
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, 1000);
+            prepared.socket.once('data', () => { clearTimeout(timer); resolve(); });
+            prepared.socket.once('error', () => { clearTimeout(timer); resolve(); });
+          });
+          prepared.socket.destroy();
+          result.helper_rebuilt = result.endpoint_changed === true;
+          result.helper_ready = true;
+        } catch (error) {
+          result.helper_ready = false;
+          result.reason = 'helper_replacement_blocked';
+          result.error = `A verified endpoint was found, but the old RemotePairing helper could not be replaced: ${error.message}`;
+        }
+      }
+      return result;
+    })().finally(() => { if (recovering.get(target.remote) === task) recovering.delete(target.remote); });
+    recovering.set(target.remote, task);
+  }
+  const result = await task;
+  if (result.rediscovered === true && result.helper_ready === true) return result;
+  throw recoveryError(failure, result);
+}
+
+async function withRemoteRecovery(target, failure, retry) {
+  if (!target.remote || failure?.reason !== 'remote_connection_failed') throw failure;
+  await rediscoverRemote(target, failure);
+  return retry();
 }
 
 // The first request to a remote device otherwise pays for starting the
@@ -254,7 +334,7 @@ export async function warmRemote(target) {
 
 // timeoutMs: how long the helper may take to answer (default two minutes). Installing a developer disk
 // image over Wi-Fi takes longer.
-export async function nativeRequest(target, request, { timeoutMs = 120000 } = {}) {
+async function nativeRequestOnce(target, request, { timeoutMs = 120000 } = {}) {
   checkWork();
   const callerSignal = signal();
   const { socket, path } = await phase('native_helper', () => socketFor(target));
@@ -291,10 +371,22 @@ export async function nativeRequest(target, request, { timeoutMs = 120000 } = {}
       if (helper && helper.child.pid === pid) await stopLocalHelper(helper);
       if (abortReason) reject(abortReason);
       else if (!outcome) reject(new Error(`${helperName} helper closed without confirming the action. Inspect before retrying input.`));
-      else if (outcome.transport_error) reject(new Error(outcome.error ?? 'Remote operation failed.'));
-      else resolve(outcome);
+      else if (outcome.transport_error) {
+        const error = new Error(outcome.error ?? 'Remote operation failed.');
+        if (typeof outcome.reason === 'string') error.reason = outcome.reason;
+        reject(error);
+      } else resolve(outcome);
     });
   }));
+}
+
+// A connection failure is reported before the requested operation is sent to the phone, so one
+// transparent retry after verified rediscovery cannot repeat input. Other failures are never retried.
+export async function nativeRequest(target, request, options = {}) {
+  try { return await nativeRequestOnce(target, request, options); }
+  catch (failure) {
+    return withRemoteRecovery(target, failure, () => nativeRequestOnce(target, request, options));
+  }
 }
 
 // media_subscribe: the phone's screen video over its own connection to the helper. Resolves with
@@ -308,7 +400,7 @@ export async function nativeRequest(target, request, { timeoutMs = 120000 } = {}
 // The helper opens the phone's media session before it replies, which can take as long as opening
 // a tunnel (25 s). A helper that never replies, or a caller that gives up, ends the attempt.
 export const SUBSCRIBE_TIMEOUT_MS = 40000;
-export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUBSCRIBE_TIMEOUT_MS, onStatus } = {}) {
+async function nativeSubscribeOnce(target, onFrame, { signal, timeoutMs = SUBSCRIBE_TIMEOUT_MS, onStatus } = {}) {
   signal?.throwIfAborted();
   const { socket } = await socketFor(target);
   let buffer = Buffer.alloc(0), stage = 'hello', resolveReply, rejectReply, resolveClosed;
@@ -366,6 +458,13 @@ export async function nativeSubscribe(target, onFrame, { signal, timeoutMs = SUB
   socket.on('close', () => { rejectReply(new Error('The native helper closed the screen video.')); resolveClosed(); });
   const reply = await replied;
   return { reply, closed, close: () => socket.destroy() };
+}
+
+export async function nativeSubscribe(target, onFrame, options = {}) {
+  try { return await nativeSubscribeOnce(target, onFrame, options); }
+  catch (failure) {
+    return withRemoteRecovery(target, failure, () => nativeSubscribeOnce(target, onFrame, options));
+  }
 }
 
 export function nativeKeyframe(target) {
