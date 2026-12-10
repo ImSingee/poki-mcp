@@ -21,6 +21,6 @@ export async function listenAsRemoteHelper(t, onConnection) {
     await rm(path + '.build', { force: true });
   });
   const { recordRemoteBuild } = await import('../../src/remote.mjs');
-  await recordRemoteBuild(path);
+  await recordRemoteBuild(path, remote);
   return remote;
 }

@@ -201,3 +201,146 @@ test('a RemotePairing helper that lost Local Network access on macOS gets an act
   assert.equal(blockedAction(device, 'Remote pairing is unreachable (192.0.2.10:49152: Connection refused (os error 61)).', 'darwin', 777), usual);
   assert.equal(blockedAction({ id: 'usb-phone' }, stale, 'darwin', 777), 'Keep the device connected and unlocked, trust this Mac, and enable Developer Mode / UI Automation.');
 });
+
+test('a RemotePairing port change is verified through rediscovery and the device helper is rebuilt', async t => {
+  const f = await fixture(t, { beforeStart: async dir => {
+    await mkdir(join(dir, 'state'));
+    await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+    await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+    await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+    await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+    await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+  }});
+  const args = { device: 'remote-phone' };
+  try {
+    await f.until(log => log.includes('"remote":"device_info"'));
+    const starts = async () => (await f.events()).filter(e => e.helper === '--remote-server');
+    const [old] = await starts();
+    assert.equal((await starts()).length, 1);
+    // The phone now listens on 60293. The registered config still holds 49152, as it does
+    // when iOS changes the RemotePairing port without changing the phone's address.
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 60293 } }));
+    const recovered = await f.call('get_foreground_app', args);
+    assert.ok(!recovered.isError, JSON.stringify(recovered));
+    assert.match(JSON.stringify(recovered), /com\.fixture\.App/);
+    const saved = JSON.parse(await readFile(join(f.dir, 'remote.json'), 'utf8'));
+    assert.equal(saved.host, '192.0.2.10');
+    assert.equal(saved.port, 60293);
+    assert.equal(saved.pairing_file, join(f.dir, 'pairing.plist'));
+    const events = await f.events();
+    assert.equal(events.filter(e => e.helper === '--rediscover-remote').length, 1);
+    const helpers = events.filter(e => e.helper === '--remote-server');
+    assert.equal(helpers.length, 2, 'the helper holding the stale port was replaced');
+    assert.notEqual(helpers[1].pid, old.pid);
+    assert.throws(() => process.kill(old.pid, 0), { code: 'ESRCH' });
+    const again = await f.call('get_foreground_app', args);
+    assert.ok(!again.isError, JSON.stringify(again));
+    assert.equal((await f.events()).filter(e => e.helper === '--rediscover-remote').length, 1, 'the rebuilt helper does not rediscover again');
+
+    // An address change is recovered the same way. The helper that was just rebuilt still holds
+    // 192.0.2.10 and therefore becomes stale even though its port is still correct.
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({ remote: { availableHost: '192.0.2.20', availablePort: 60293 } }));
+    const changedAddress = await f.call('get_foreground_app', args);
+    assert.ok(!changedAddress.isError, JSON.stringify(changedAddress));
+    const moved = JSON.parse(await readFile(join(f.dir, 'remote.json'), 'utf8'));
+    assert.equal(moved.host, '192.0.2.20');
+    assert.equal(moved.port, 60293);
+    const afterMove = await f.events();
+    assert.equal(afterMove.filter(e => e.helper === '--rediscover-remote').length, 2);
+    assert.equal(afterMove.filter(e => e.helper === '--remote-server').length, 3, 'the first replacement is retired after the address changes');
+  } finally {
+    await f.call('disconnect_device', args).catch(() => {});
+  }
+});
+
+test('a structured not-sent input connection failure is rediscovered and retried once', async t => {
+  const f = await fixture(t, { beforeStart: async dir => {
+    await mkdir(join(dir, 'state'));
+    await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+    await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+    await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+    await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+    await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+  }});
+  const args = { device: 'remote-phone' };
+  try {
+    await f.until(log => log.includes('"remote":"device_info"'));
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 60293 } }));
+    // In a batch, press_key sends input without first doing a user-facing screen read. The stale
+    // helper therefore answers with Rust's structured not-sent outcome rather than transport_error.
+    const recovered = await f.call('batch_commands', { ...args, commands: [{ tool: 'press_key', arguments: { key: 'return' } }] });
+    assert.ok(!recovered.isError, JSON.stringify(recovered));
+    const events = await f.events();
+    assert.equal(events.filter(e => e.helper === '--rediscover-remote').length, 1);
+    assert.equal(events.filter(e => e.remote === 'key').length, 2, 'the first key was not sent, so exactly one retry is safe');
+    assert.equal(events.filter(e => e.helper === '--remote-server').length, 2, 'the stale input helper was replaced');
+    const saved = JSON.parse(await readFile(join(f.dir, 'remote.json'), 'utf8'));
+    assert.equal(saved.port, 60293);
+  } finally {
+    await f.call('disconnect_device', args).catch(() => {});
+  }
+});
+
+test('cancelling a caller stops its rediscovery wait without replacing the cancellation', async t => {
+  const f = await fixture(t, { beforeStart: async dir => {
+    await mkdir(join(dir, 'state'));
+    await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+    await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+    await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+    await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+    await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+  }});
+  const args = { device: 'remote-phone' };
+  try {
+    await f.until(log => log.includes('"remote":"device_info"'));
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({
+      remote: { availablePort: 60293 },
+      rediscovery: { delayMs: 2500, noService: true },
+    }));
+    const started = performance.now();
+    const timedOut = await f.call('wait_for', { ...args, text: 'Missing text', timeout: 1 });
+    const elapsed = performance.now() - started;
+    assert.equal(timedOut.isError, true, JSON.stringify(timedOut));
+    assert.match(JSON.stringify(timedOut), /Observation deadline exceeded/);
+    assert.doesNotMatch(JSON.stringify(timedOut), /No _remotepairing\._tcp Bonjour service was discovered/);
+    assert.ok(elapsed < 2200, `waiter did not hold the caller for delayed rediscovery (${elapsed}ms)`);
+    // The shared native probe may finish after this caller is gone; let it exit before cleanup.
+    await new Promise(resolve => setTimeout(resolve, 1800));
+  } finally {
+    await f.call('disconnect_device', args).catch(() => {});
+  }
+});
+
+for (const [name, rediscovery, pattern] of [
+  ['no Bonjour service is discovered', { noService: true }, /No _remotepairing\._tcp Bonjour service was discovered/],
+  ['Bonjour candidates reject the saved pairing record', { pairingFailure: true }, /none accepted the saved RemotePairing record/],
+  ['a verified endpoint is not service-ready', { result: { rediscovered: false, reason: 'service_not_ready', error: 'A Bonjour candidate was reached, but its device services were not ready.' } }, /device services were not ready/],
+]) {
+  test(`rediscovery failure keeps the pairing cache and explains why: ${name}`, async t => {
+    const f = await fixture(t, { beforeStart: async dir => {
+      await mkdir(join(dir, 'state'));
+      await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+      await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+      await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+      await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+      await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+    }});
+    const args = { device: 'remote-phone' };
+    try {
+      await f.until(log => log.includes('"remote":"device_info"'));
+      await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 60293 }, rediscovery }));
+      const failed = await f.call('get_device_info', args);
+      assert.equal(failed.isError, true, JSON.stringify(failed));
+      const text = JSON.stringify(failed);
+      assert.match(text, /Connection refused/);
+      assert.match(text, pattern);
+      const saved = JSON.parse(await readFile(join(f.dir, 'remote.json'), 'utf8'));
+      assert.equal(saved.port, 49152, 'an unverified or absent endpoint never replaces the cache');
+      const events = await f.events();
+      assert.equal(events.filter(e => e.helper === '--rediscover-remote').length, 1);
+      assert.equal(events.filter(e => e.helper === '--remote-server').length, 1, 'the old helper is left alone when rediscovery fails');
+    } finally {
+      await f.call('disconnect_device', args).catch(() => {});
+    }
+  });
+}

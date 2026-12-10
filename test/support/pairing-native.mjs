@@ -15,7 +15,7 @@ import { usbInventory } from './usb-inventory.mjs';
 //   it is cleared. \`remote.stillScreen\` sends nothing and no status, as a still screen on a live session.
 //   \`remote.inputDelayMs\` holds every input's answer back that long.
 export const pairingNative = `#!/usr/bin/env node
-${usbInventory}import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+${usbInventory}import { appendFileSync, copyFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { dirname, join } from 'node:path';
@@ -34,16 +34,52 @@ if (mode === '--pair-host') {
   }
   process.exit(0);
 }
+if (mode === '--rediscover-remote') {
+  const configPath = process.argv[3];
+  const behavior = config().rediscovery ?? {};
+  const finish = result => { console.log(JSON.stringify(result, null, 2)); process.exit(0); };
+  if (behavior.fail) { console.error(behavior.fail); process.exit(1); }
+  if (behavior.invalid) { console.log('not json'); process.exit(0); }
+  if (behavior.delayMs) await new Promise(resolve => setTimeout(resolve, Number(behavior.delayMs)));
+  if (behavior.result) finish(behavior.result);
+  if (behavior.pairingFailure) finish({ rediscovered: false, reason: 'pairing_verification_failed', error: 'Bonjour services were discovered, but none accepted the saved RemotePairing record.' });
+  if (behavior.noService) finish({ rediscovered: false, reason: 'no_bonjour_service', error: 'No _remotepairing._tcp Bonjour service was discovered.' });
+  const remote = config().remote ?? {};
+  if (!Number.isInteger(remote.availablePort)) finish({ rediscovered: false, reason: 'no_bonjour_service', error: 'No _remotepairing._tcp Bonjour service was discovered.' });
+  const deviceConfig = JSON.parse(readFileSync(configPath, 'utf8'));
+  deviceConfig.host = remote.availableHost ?? deviceConfig.host ?? '192.0.2.10';
+  deviceConfig.port = remote.availablePort;
+  writeFileSync(configPath, JSON.stringify(deviceConfig));
+  finish({ rediscovered: true, host: deviceConfig.host, port: deviceConfig.port, bonjour_host: 'fixture.local', identity: 'pair_verify', services: 1, candidates: 1, attempts: 1 });
+}
 if (mode === '--remote-server') {
+  let deviceConfig = {};
+  try { deviceConfig = JSON.parse(readFileSync(process.argv[3], 'utf8')); } catch {}
+  const staleEndpoint = () => {
+    const remote = config().remote ?? {};
+    return (Number.isInteger(remote.availablePort) && deviceConfig.port !== remote.availablePort)
+      || (typeof remote.availableHost === 'string' && deviceConfig.host !== remote.availableHost);
+  };
   let installed = false, busy = false, reconnected = false;
   const server = createServer(socket => {
     // Like the Rust helper, which serves one request at a time: while busy, nobody is greeted.
     if (busy) return;
+    socket.on('error', () => {});
     socket.write(JSON.stringify({ pid: process.pid }) + '\\n');
     createInterface({ input: socket }).once('line', line => {
       const request = JSON.parse(line);
       log({ remote: request.op, request });
       const remote = config().remote ?? {};
+      if (staleEndpoint() && request.op !== 'disconnect') {
+        const error = 'Remote pairing is unreachable (' + deviceConfig.host + ':' + deviceConfig.port + ': Connection refused (os error 111)).';
+        // Rust reports input that provably never reached the phone as a structured not-sent
+        // outcome, not transport_error. Reads use the transport-error shape.
+        const input = ['tap', 'long_press', 'drag', 'pinch', 'button', 'key', 'type_keys', 'type_text', 'enter_passcode', 'launch_app'].includes(request.op);
+        socket.end(JSON.stringify(input
+          ? { isError: true, outcome: 'not_sent', stop_reason: 'error', sent: false, screen_change_verified: false, reason: 'remote_connection_failed', error, instruction: 'Nothing reached the iPhone. Keep it connected and unlocked, then retry.' }
+          : { transport_error: true, reason: 'remote_connection_failed', error }) + '\\n');
+        return;
+      }
       // hangInstall: an installation that never finishes and keeps the helper busy.
       if (request.op === 'install_ddi' && remote.hangInstall) { busy = true; return; }
       if (request.op === 'media_subscribe' && remote.video) {
@@ -90,11 +126,13 @@ if (mode === '--remote-server') {
         return;
       }
       const reply = request.op === 'disconnect' ? { disconnected: true }
-        : request.op === 'device_info' ? { properties: { DeviceName: config().names?.[JSON.parse(readFileSync(process.argv[3], 'utf8')).id] ?? 'Wireless iPhone', ProductType: 'iPhone17,1', ProductVersion: '27.0' } }
+        : request.op === 'device_info' ? { scale: 1, properties: { DeviceName: config().names?.[JSON.parse(readFileSync(process.argv[3], 'utf8')).id] ?? 'Wireless iPhone', ProductType: 'iPhone17,1', ProductVersion: '27.0' } }
         // displayAfterReconnect: an image mounted another way, which only a new handshake shows.
         : request.op === 'ddi_status' ? { display_service: installed || Boolean(remote.displayService) || (Boolean(remote.displayAfterReconnect) && reconnected), cryptexd: true, ddi: installed ? { identifier: 'com.apple.MobileAsset.DDI', version: '27B52' } : null }
         : request.op === 'reconnect' ? (reconnected = true, { connected: true, transport: 'remote_pairing' })
         : request.op === 'tap' ? { sent: true, screen_change_verified: false }
+        : request.op === 'screenshot' ? (copyFileSync(process.env.FIXTURE_IMAGE, request.path), { saved: true })
+        : request.op === 'ax_tree' ? { elements: [], foreground_app: { pid: 4242, bundle_id: 'com.fixture.App', name: 'Fixture App' } }
         : request.op === 'install_ddi' ? (remote.install ?? (installed = true, { installed: true, display_service: true, ddi: { identifier: 'com.apple.MobileAsset.DDI', version: '27B52' } }))
         : { transport_error: true, error: 'Unexpected native request ' + request.op };
       // installDelayMs: a slow installation, so the view's "Preparing developer services" step lasts.

@@ -56,8 +56,9 @@ These are individual successful runs, not latency or long-duration reliability
 claims. Internal reset/resolution events were not independently traced; their
 ordering is supported by source review and socket regressions.
 
-Same-SSID DHCP renewal, renamed hosts, changed advertised ports, multiple phones,
-cross-network Bonjour and IPv6 scope migration remain untested. IP/Tailscale
+Same-SSID DHCP renewal, renamed hosts, multiple phones, cross-network Bonjour
+and IPv6 scope migration remain untested here. Changed advertised ports and
+multiple advertisers are covered by [the endpoint rediscovery checks](remotepairing-endpoint-rediscovery.md). IP/Tailscale
 compatibility is regression-tested, not revalidated over cellular. Simulator
 hardware validation is outside these checks. Ordinary recovery still depends on
 the existing transport/RSD timeouts. Setup requires a trusted, reachable phone;

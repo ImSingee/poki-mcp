@@ -539,6 +539,9 @@ async fn main() {
         if args.len() == 4 && args[1] == "--remote-server" {
             return remote::serve_socket(&args[2], &args[3]).await;
         }
+        if args.len() == 3 && args[1] == "--rediscover-remote" {
+            return remote::rediscover(&args[2]).await;
+        }
         if args.len() == 3 && args[1] == "--remote" {
             return remote::serve(&args[2]).await;
         }
