@@ -253,6 +253,64 @@ test('a RemotePairing port change is verified through rediscovery and the device
   }
 });
 
+test('a structured not-sent input connection failure is rediscovered and retried once', async t => {
+  const f = await fixture(t, { beforeStart: async dir => {
+    await mkdir(join(dir, 'state'));
+    await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+    await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+    await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+    await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+    await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+  }});
+  const args = { device: 'remote-phone' };
+  try {
+    await f.until(log => log.includes('"remote":"device_info"'));
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 60293 } }));
+    // In a batch, press_key sends input without first doing a user-facing screen read. The stale
+    // helper therefore answers with Rust's structured not-sent outcome rather than transport_error.
+    const recovered = await f.call('batch_commands', { ...args, commands: [{ tool: 'press_key', arguments: { key: 'return' } }] });
+    assert.ok(!recovered.isError, JSON.stringify(recovered));
+    const events = await f.events();
+    assert.equal(events.filter(e => e.helper === '--rediscover-remote').length, 1);
+    assert.equal(events.filter(e => e.remote === 'key').length, 2, 'the first key was not sent, so exactly one retry is safe');
+    assert.equal(events.filter(e => e.helper === '--remote-server').length, 2, 'the stale input helper was replaced');
+    const saved = JSON.parse(await readFile(join(f.dir, 'remote.json'), 'utf8'));
+    assert.equal(saved.port, 60293);
+  } finally {
+    await f.call('disconnect_device', args).catch(() => {});
+  }
+});
+
+test('cancelling a caller stops its rediscovery wait without replacing the cancellation', async t => {
+  const f = await fixture(t, { beforeStart: async dir => {
+    await mkdir(join(dir, 'state'));
+    await writeFile(join(dir, 'state/remote-devices.json'), JSON.stringify([{ id: 'remote-phone', config_path: join(dir, 'remote.json') }]));
+    await writeFile(join(dir, 'remote.json'), JSON.stringify({ id: 'remote-phone', host: '192.0.2.10', port: 49152, pairing_file: join(dir, 'pairing.plist') }));
+    await writeFile(join(dir, 'pairing.plist'), 'fixture pairing record');
+    await writeFile(join(dir, 'pairing.json'), JSON.stringify({ remote: { availablePort: 49152 } }));
+    await writeFile(join(dir, 'build/poki-native'), pairingNative, { mode: 0o755 });
+  }});
+  const args = { device: 'remote-phone' };
+  try {
+    await f.until(log => log.includes('"remote":"device_info"'));
+    await writeFile(join(f.dir, 'pairing.json'), JSON.stringify({
+      remote: { availablePort: 60293 },
+      rediscovery: { delayMs: 2500, noService: true },
+    }));
+    const started = performance.now();
+    const timedOut = await f.call('wait_for', { ...args, text: 'Missing text', timeout: 1 });
+    const elapsed = performance.now() - started;
+    assert.equal(timedOut.isError, true, JSON.stringify(timedOut));
+    assert.match(JSON.stringify(timedOut), /Observation deadline exceeded/);
+    assert.doesNotMatch(JSON.stringify(timedOut), /No _remotepairing\._tcp Bonjour service was discovered/);
+    assert.ok(elapsed < 2200, `waiter did not hold the caller for delayed rediscovery (${elapsed}ms)`);
+    // The shared native probe may finish after this caller is gone; let it exit before cleanup.
+    await new Promise(resolve => setTimeout(resolve, 1800));
+  } finally {
+    await f.call('disconnect_device', args).catch(() => {});
+  }
+});
+
 for (const [name, rediscovery, pattern] of [
   ['no Bonjour service is discovered', { noService: true }, /No _remotepairing\._tcp Bonjour service was discovered/],
   ['Bonjour candidates reject the saved pairing record', { pairingFailure: true }, /none accepted the saved RemotePairing record/],

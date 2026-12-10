@@ -764,7 +764,13 @@ fn unsent_reply(
 ) -> Result<Value> {
     let connection_failed = remote_connection_failed(error.as_ref());
     match action {
-        Request::LaunchApp(_) => Ok(super::apps::not_sent(error)),
+        Request::LaunchApp(_) => {
+            let mut reply = super::apps::not_sent(error);
+            if connection_failed {
+                reply["reason"] = "remote_connection_failed".into();
+            }
+            Ok(reply)
+        }
         Request::Configuration { .. } => Err(error),
         action if action.read_only() => Err(error),
         action => {
@@ -1536,6 +1542,25 @@ pub(super) mod tests {
             tap["instruction"],
             "Nothing reached the iPhone. Keep it connected and unlocked, then retry."
         );
+    }
+
+    #[test]
+    fn a_launch_that_could_not_connect_keeps_the_not_sent_recovery_reason() {
+        let action = Request::LaunchApp(super::super::apps::LaunchRequest {
+            bundle_id: Some("com.example.App".into()),
+            name: None,
+            arguments: Vec::new(),
+            environment: Default::default(),
+            terminate_existing: false,
+        });
+        let connection: Box<dyn std::error::Error + Send + Sync> = Box::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "connection refused",
+        ));
+        let reply = unsent_reply(&action, Box::new(RemoteConnectionFailure(connection))).unwrap();
+        assert_eq!(reply["outcome"], "not_sent");
+        assert_eq!(reply["launched"], false);
+        assert_eq!(reply["reason"], "remote_connection_failed");
     }
 
     fn resolved_service(

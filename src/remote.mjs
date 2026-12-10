@@ -269,7 +269,26 @@ RemotePairing rediscovery: ${message}` : failure.message);
   return error;
 }
 
-async function rediscoverRemote(target, failure) {
+function recoveryCancellation(explicit) {
+  const current = signal();
+  if (explicit && current) return AbortSignal.any([explicit, current]);
+  return explicit ?? current;
+}
+
+async function waitForRecovery(task, cancellation) {
+  if (!cancellation) return task;
+  if (cancellation.aborted) throw cancellation.reason ?? new DOMException('Request cancelled', 'AbortError');
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(cancellation.reason ?? new DOMException('Request cancelled', 'AbortError'));
+    cancellation.addEventListener('abort', aborted, { once: true });
+    task.then(
+      result => { cancellation.removeEventListener('abort', aborted); resolve(result); },
+      error => { cancellation.removeEventListener('abort', aborted); reject(error); },
+    );
+  });
+}
+
+async function rediscoverRemote(target, failure, cancellation) {
   let task = recovering.get(target.remote);
   if (!task) {
     task = (async () => {
@@ -311,14 +330,17 @@ async function rediscoverRemote(target, failure) {
     })().finally(() => { if (recovering.get(target.remote) === task) recovering.delete(target.remote); });
     recovering.set(target.remote, task);
   }
-  const result = await task;
+  const result = await waitForRecovery(task, cancellation);
   if (result.rediscovered === true && result.helper_ready === true) return result;
   throw recoveryError(failure, result);
 }
 
-async function withRemoteRecovery(target, failure, retry) {
+async function withRemoteRecovery(target, failure, retry, explicitSignal) {
   if (!target.remote || failure?.reason !== 'remote_connection_failed') throw failure;
-  await rediscoverRemote(target, failure);
+  const cancellation = recoveryCancellation(explicitSignal);
+  cancellation?.throwIfAborted();
+  await rediscoverRemote(target, failure, cancellation);
+  cancellation?.throwIfAborted();
   return retry();
 }
 
@@ -371,7 +393,10 @@ async function nativeRequestOnce(target, request, { timeoutMs = 120000 } = {}) {
       if (helper && helper.child.pid === pid) await stopLocalHelper(helper);
       if (abortReason) reject(abortReason);
       else if (!outcome) reject(new Error(`${helperName} helper closed without confirming the action. Inspect before retrying input.`));
-      else if (outcome.transport_error) {
+      else if (outcome.transport_error || outcome.reason === 'remote_connection_failed') {
+        // Rust reports input that provably never reached the phone as a structured not-sent
+        // outcome rather than transport_error. Both forms are safe for one rediscovery retry;
+        // ambiguous input carries no remote_connection_failed reason.
         const error = new Error(outcome.error ?? 'Remote operation failed.');
         if (typeof outcome.reason === 'string') error.reason = outcome.reason;
         reject(error);
@@ -463,7 +488,7 @@ async function nativeSubscribeOnce(target, onFrame, { signal, timeoutMs = SUBSCR
 export async function nativeSubscribe(target, onFrame, options = {}) {
   try { return await nativeSubscribeOnce(target, onFrame, options); }
   catch (failure) {
-    return withRemoteRecovery(target, failure, () => nativeSubscribeOnce(target, onFrame, options));
+    return withRemoteRecovery(target, failure, () => nativeSubscribeOnce(target, onFrame, options), options.signal);
   }
 }
 

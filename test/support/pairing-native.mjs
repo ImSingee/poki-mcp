@@ -40,6 +40,7 @@ if (mode === '--rediscover-remote') {
   const finish = result => { console.log(JSON.stringify(result, null, 2)); process.exit(0); };
   if (behavior.fail) { console.error(behavior.fail); process.exit(1); }
   if (behavior.invalid) { console.log('not json'); process.exit(0); }
+  if (behavior.delayMs) await new Promise(resolve => setTimeout(resolve, Number(behavior.delayMs)));
   if (behavior.result) finish(behavior.result);
   if (behavior.pairingFailure) finish({ rediscovered: false, reason: 'pairing_verification_failed', error: 'Bonjour services were discovered, but none accepted the saved RemotePairing record.' });
   if (behavior.noService) finish({ rediscovered: false, reason: 'no_bonjour_service', error: 'No _remotepairing._tcp Bonjour service was discovered.' });
@@ -70,7 +71,13 @@ if (mode === '--remote-server') {
       log({ remote: request.op, request });
       const remote = config().remote ?? {};
       if (staleEndpoint() && request.op !== 'disconnect') {
-        socket.end(JSON.stringify({ transport_error: true, reason: 'remote_connection_failed', error: 'Remote pairing is unreachable (' + deviceConfig.host + ':' + deviceConfig.port + ': Connection refused (os error 111)).' }) + '\\n');
+        const error = 'Remote pairing is unreachable (' + deviceConfig.host + ':' + deviceConfig.port + ': Connection refused (os error 111)).';
+        // Rust reports input that provably never reached the phone as a structured not-sent
+        // outcome, not transport_error. Reads use the transport-error shape.
+        const input = ['tap', 'long_press', 'drag', 'pinch', 'button', 'key', 'type_keys', 'type_text', 'enter_passcode', 'launch_app'].includes(request.op);
+        socket.end(JSON.stringify(input
+          ? { isError: true, outcome: 'not_sent', stop_reason: 'error', sent: false, screen_change_verified: false, reason: 'remote_connection_failed', error, instruction: 'Nothing reached the iPhone. Keep it connected and unlocked, then retry.' }
+          : { transport_error: true, reason: 'remote_connection_failed', error }) + '\\n');
         return;
       }
       // hangInstall: an installation that never finishes and keeps the helper busy.
