@@ -188,6 +188,7 @@ Three tools handle most interactions:
 
 - `batch_commands` runs a known multi-step task in a single call and returns the visible on-screen text at the end, saving a screenshot round trip.
 - `fill` focuses an input field, replaces its text, and verifies the new value.
+- A search or message field that floats at the bottom of the screen takes touches meant for the row beneath it, and for about 25 points above it. `tap_text` aims at the part of the row that stays clear; if the field hides the row, it taps nothing and says to scroll. `scroll_to` keeps scrolling down until the row is clear or the list ends. `tap` with coordinates is sent as given.
 - `tap_text` looks for five seconds. If the target is not found, it aborts without tapping and returns what is currently on screen. A screen accessibility cannot read gets a few more seconds for screen text recognition to answer, because that read has already started; nothing new begins after the five seconds.
 
 Installing apps, opening URLs, and reading the clipboard need approval: a question Poki asks through your MCP client (MCP elicitation) in `ask` mode, or your MCP client's own confirmation in `host` mode. See [Approval & Clipboard Behavior](#approval--clipboard-behavior).

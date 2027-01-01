@@ -45,6 +45,33 @@ export function matching(elements, value, exact = false) {
 const center = element => { const box = element.frame ?? element; return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
 const place = element => { const box = element.frame ?? element; return [box.x, box.y, box.width, box.height].join(); };
 const covers = (element, { x, y }) => { const box = element.frame ?? element; return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height; };
+// Trees are listed parents first, so a descendant follows its ancestor with only deeper elements between.
+const inside = (child, parent, elements) => {
+  const from = elements.indexOf(parent), to = elements.indexOf(child);
+  return from >= 0 && to > from && elements.slice(from + 1, to + 1).every(e => e.depth > parent.depth);
+};
+// iOS floats a search or message field over the bottom of a list, and accessibility lists the rows
+// beneath it with their whole frame; a phone does not even mark the hidden ones. The bar also takes
+// touches above the field's own frame: on an iPhone simulator with iOS 27 Settings, a field reported
+// at y 890 swallowed every tap from y 865. So a touch on a row aims at the part that stays clear.
+// Returns the point, or undefined when the row's centre is under the field and no part is clear.
+const barReach = 26, clearEnough = 8;
+export function clearPoint(element, elements, size) {
+  const box = element.frame ?? element, middle = center(element);
+  if (!size) return middle;
+  const bar = elements.find(e => {
+    const f = e.frame ?? e;
+    return e !== element && visible(e) && isTextInput(e) && f.height <= 60 && f.width >= size.width * .6 &&
+      f.y + f.height >= size.height * .9 && f.y + f.height <= size.height &&
+      middle.x >= f.x && middle.x <= f.x + f.width && middle.y > f.y - barReach && middle.y <= f.y + f.height &&
+      // A form row holds its own field, and the bar holds its own buttons.
+      !inside(e, element, elements) && !(box.y >= f.y && box.y + box.height <= f.y + f.height);
+  });
+  if (!bar) return middle;
+  const field = bar.frame ?? bar, clear = field.y - barReach - box.y;
+  if (clear >= clearEnough) return { x: middle.x, y: box.y + clear / 2 };
+  return middle.y >= field.y ? undefined : middle;
+}
 const isTextInput = element => /^(?:AX|XCUIElementType)?(?:Secure)?(?:TextField|TextArea|TextView|SearchField)$/i.test(element.type ?? element.role ?? '');
 
 function editDistance(a, b) {
@@ -413,8 +440,10 @@ export async function interaction(ctx, name, args) {
     case 'tap': case 'double_tap': case 'long_press': return tap(args, name);
     case 'tap_text': {
       const element = await locate(ctx, elements => matching(elements, args.text, args.exact), { missing: seen => missingText(args.text, seen), many: found => tooMany(args.text, found) }, undefined, args.verify !== false);
+      const aim = clearPoint(element, ctx.seen?.elements ?? [], ctx.size);
+      if (!aim) throw new Error(`${JSON.stringify(args.text)} is under the field floating at the bottom of the screen. Nothing was tapped. Use scroll with direction="down" to bring it clear, then retry.`);
       ctx.expectsForeground = opensApp(element, ctx.seen);
-      return ctx.input({ op: 'tap', ...center(element), duration_ms: 50 });
+      return ctx.input({ op: 'tap', ...aim, duration_ms: 50 });
     }
     case 'swipe': case 'drag': return ctx.input({
       op: 'drag', x1: args.from_x, y1: args.from_y, x2: args.to_x, y2: args.to_y,
@@ -458,9 +487,13 @@ export async function interaction(ctx, name, args) {
         const result = await findText(args.text, args.exact);
         first ??= result.elements;
         const matches = result.matches;
-        if (matches.length) return { found: true, scrolls: count, elements: matches, source: result.source, ...(count ? { moved: whatMoved(first, result.elements) } : {}) };
+        // One more scroll brings a row out from under a floating field, unless the list has ended.
+        const covered = matches.length === 1 && (args.direction ?? 'down') === 'down' && !clearPoint(matches[0], result.elements, result);
+        const found = () => ({ found: true, scrolls: count, elements: matches, source: result.source, ...(count ? { moved: whatMoved(first, result.elements) } : {}) });
+        if (matches.length && !covered) return found();
         const signature = JSON.stringify(result.elements.filter(visible).flatMap(e => [e.label, e.text, e.value].filter(t => typeof t === 'string')));
         const unchanged = signature === previous;
+        if (covered && (count === maximum || unchanged)) return found();
         if (count === maximum || unchanged) throw new Error(`Text ${JSON.stringify(args.text)} was not found after ${count} scrolls${unchanged ? '; visible content stopped changing' : ''}.`);
         previous = signature;
         await interaction(ctx, 'scroll', { ...args, direction: args.direction ?? 'down', ...(pages ? { pages } : {}) });
