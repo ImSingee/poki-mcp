@@ -79,7 +79,7 @@ cd poki-mcp
 
 `./bin/setup` takes a few minutes on a first build. What it does:
 
-- Fetches `jkcoxson/idevice` at commit `89702099f4d7552f704f93b4526756abda319ceb` into `.deps/idevice` and verifies its revision and clean working tree (stopping without modifying `.deps/idevice` if mismatched or dirty).
+- Fetches `jkcoxson/idevice` at commit `89702099f4d7552f704f93b4526756abda319ceb` into `.deps/idevice` verifies its revision and working tree (stopping without modifying `.deps/idevice` if it has another revision or other changes), and applies `native/patches/idevice-host-identity.patch`. An older Poki version refuses the patched checkout: before building one, run `git -C .deps/idevice checkout -- .`.
 - Installs locked npm dependencies.
 - Builds the Rust physical-device bridge, Swift OCR helper, and Objective-C simulator bridge. (If you modify native code later, rebuild with `npm run build:native`.)
 

@@ -2,7 +2,6 @@
 # Build poki-native + idevice-tools for aarch64 Linux (glibc) inside the rust:1-bookworm container.
 set -eu
 
-REV=89702099f4d7552f704f93b4526756abda319ceb
 SRC=/src
 JOBS=${JOBS:-2}
 
@@ -12,14 +11,8 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends git cmake clang perl pkg-config ca-certificates >/dev/null
 echo "cmake: $(cmake --version | head -1)"
 
-echo "== [2/4] idevice source @ $REV =="
-if [ ! -f "$SRC/.deps/idevice/idevice/Cargo.toml" ]; then
-  rm -rf "$SRC/.deps/idevice"
-  mkdir -p "$SRC/.deps"
-  git clone --filter=blob:none https://github.com/jkcoxson/idevice.git "$SRC/.deps/idevice"
-fi
-git -C "$SRC/.deps/idevice" fetch --depth 1 origin "$REV" || true
-git -C "$SRC/.deps/idevice" checkout --detach "$REV"
+echo "== [2/4] idevice source =="
+"$SRC/bin/build-idevice" --source-only
 echo "head: $(git -C "$SRC/.deps/idevice" rev-parse HEAD)"
 
 echo "== [3/4] idevice-tools =="

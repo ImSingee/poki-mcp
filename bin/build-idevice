@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fetches jkcoxson/idevice at the pinned revision into .deps/idevice and builds
-# idevice-tools and idevice_id. bin/setup runs it after its prerequisite checks;
+# Fetches jkcoxson/idevice at the pinned revision into .deps/idevice, applies
+# native/patches/idevice-host-identity.patch, and builds idevice-tools and
+# idevice_id (--source-only stops before the build). bin/setup runs it after its prerequisite checks;
 # the preview workflow (.github/workflows/preview.yml) runs it to build the
 # prebuilt binaries. Needs git and cargo.
 set -eu
@@ -16,8 +17,31 @@ if [ ! -d "$idevice_dir/.git" ] || [ "$(git -C "$idevice_dir" rev-parse HEAD)" !
   echo 'The existing .deps/idevice checkout is not the required revision; it was left unchanged.' >&2
   exit 1
 fi
-if [ -n "$(git -C "$idevice_dir" status --porcelain)" ]; then
-  echo 'The existing .deps/idevice checkout has local changes; it was left unchanged. Use an unmodified checkout of the pinned revision.' >&2
-  exit 1
+# The checkout may hold only the pinned revision, or that revision with a patch this script
+# applied earlier; `applied` keeps a copy of that patch, so a newer Poki can replace it.
+patch="$project_dir/native/patches/idevice-host-identity.patch"
+applied="$project_dir/.deps/idevice-applied.patch"
+index=$(mktemp)
+trap 'rm -f "$index"' EXIT
+# Whether the checkout is exactly the pinned revision plus the given patch (none: unmodified).
+holds() {
+  GIT_INDEX_FILE="$index" git -C "$idevice_dir" read-tree "$revision" || return 1
+  if [ -n "$1" ]; then
+    GIT_INDEX_FILE="$index" git -C "$idevice_dir" apply --cached "$1" 2>/dev/null || return 1
+  fi
+  GIT_INDEX_FILE="$index" git -C "$idevice_dir" update-index -q --refresh >/dev/null || true
+  GIT_INDEX_FILE="$index" git -C "$idevice_dir" diff-files --quiet || return 1
+  [ -z "$(GIT_INDEX_FILE="$index" git -C "$idevice_dir" ls-files --others --exclude-standard)" ]
+}
+if ! holds "$patch"; then
+  if [ -f "$applied" ] && holds "$applied"; then
+    git -C "$idevice_dir" apply --reverse "$applied"
+  elif ! holds ''; then
+    echo 'The existing .deps/idevice checkout has local changes; it was left unchanged. Use an unmodified checkout of the pinned revision.' >&2
+    exit 1
+  fi
+  git -C "$idevice_dir" apply "$patch"
 fi
+cp "$patch" "$applied"
+if [ "${1:-}" = --source-only ]; then exit 0; fi
 (cd "$idevice_dir" && cargo build --locked --release -p idevice-tools --bin idevice-tools --bin idevice_id -j 4)

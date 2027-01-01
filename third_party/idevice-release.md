@@ -2,9 +2,9 @@
 
 The prebuilt package uses the idevice revision pinned in `bin/setup`. Its MIT license is included at `native/bridge/LICENSE.idevice`.
 
-The upstream `tools/src/installcoordination_proxy.rs` contains an absolute developer-home path for a diagnostic packet capture. The release build replaces that string with `/tmp/idevice-capture.pcap`. This affects only the upstream `installcoordination_proxy` diagnostic command's capture destination. Poki uses its own native InstallationProxy implementation. Other upstream code is unchanged.
+The upstream `tools/src/installcoordination_proxy.rs` contains an absolute developer-home path for a diagnostic packet capture. The release build replaces that string with `/tmp/idevice-capture.pcap`. This affects only the upstream `installcoordination_proxy` diagnostic command's capture destination. Poki uses its own native InstallationProxy implementation. `bin/build-idevice` also applies `native/patches/idevice-host-identity.patch`, which lets Poki choose the identity a pairing sends. Other upstream code is unchanged.
 
-To reproduce this replacement after obtaining the pinned source, run from the repository root:
+To reproduce this replacement after obtaining the patched source with `bin/build-idevice --source-only`, run from the repository root:
 
 ```sh
 python3 - <<'PY'

@@ -1,6 +1,11 @@
-use super::{Result, remote::interface_name};
-use idevice::remote_pairing::{
-    PAIRABLE_HOST_SERVICE_TYPE, PairableHost, PairableHostInfo, RpPairingFile, RpPairingSocket,
+use super::{Result, remote::interface_name, select_usbmux_device};
+use idevice::{
+    IdeviceService,
+    remote_pairing::{
+        PAIRABLE_HOST_SERVICE_TYPE, PairableHost, PairableHostInfo, RemotePairingLockdownService,
+        RpPairingFile, RpPairingSocket, compute_auth_tag,
+    },
+    usbmuxd::{UsbmuxdAddr, UsbmuxdConnection},
 };
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use serde_json::{Value, json};
@@ -40,6 +45,41 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Bytes that are always the same for this installation's key and `label`, and reveal neither the
+/// key nor anything about the computer.
+fn derived<const N: usize>(key: &[u8; 16], label: &str) -> [u8; N] {
+    let mut bytes = [0u8; N];
+    for (index, chunk) in bytes.chunks_mut(6).enumerate() {
+        let block = compute_auth_tag(key, &format!("poki-mcp/{label}/{index}"));
+        chunk.copy_from_slice(&block[..chunk.len()]);
+    }
+    bytes
+}
+
+fn derived_uuid(key: &[u8; 16], label: &str) -> String {
+    uuid::Builder::from_random_bytes(derived(key, label))
+        .into_uuid()
+        .to_string()
+}
+
+/// A unicast, locally administered address: never one that a manufacturer assigned.
+fn derived_address(key: &[u8; 16], label: &str) -> [u8; 6] {
+    let mut address: [u8; 6] = derived(key, label);
+    address[0] = (address[0] & 0xfc) | 0x02;
+    address
+}
+
+/// A new pairing record under this installation's identifier. Upstream derives the identifier from
+/// the name alone, so two computers that advertise the same name would share it.
+fn new_pairing_file(info: &PairableHostInfo) -> RpPairingFile {
+    let mut pairing_file = RpPairingFile::generate(&info.name);
+    pairing_file.identifier = info.identifier.clone();
+    pairing_file
+}
+
+/// Who this computer says it is when it pairs. Everything but the name comes from the random key
+/// in `state_dir`, so it stays the same across restarts, upgrades and new pairings, and differs
+/// between installations. Only pairing sends it: an existing pairing connects with its own record.
 fn load_host_info(state_dir: &Path, name: &str) -> Result<PairableHostInfo> {
     fs::create_dir_all(state_dir)?;
     private_permissions(state_dir, 0o700)?;
@@ -53,6 +93,16 @@ fn load_host_info(state_dir: &Path, name: &str) -> Result<PairableHostInfo> {
         }
         Err(error) => return Err(error.into()),
     }
+    let key = info.alt_irk;
+    info.identifier = derived_uuid(&key, "identifier");
+    // Shaped like a UDID, with "POKI" in hex where Apple's have the chip. A UUID would be longer:
+    // with this, the info fits one TLV entry (255 bytes) for names up to 39 bytes.
+    let udid: [u8; 8] = derived(&key, "udid");
+    info.udid = format!("504F4B49-{:016X}", u64::from_be_bytes(udid));
+    let serial: [u8; 4] = derived(&key, "serial");
+    info.serial_number = format!("POKI{:08X}", u32::from_be_bytes(serial));
+    info.mac = derived_address(&key, "mac");
+    info.bluetooth_address = derived_address(&key, "bluetooth");
     Ok(info)
 }
 
@@ -162,7 +212,7 @@ async fn pair_host_until(
     stop: impl std::future::Future<Output = Stop>,
 ) -> Result<Value> {
     let host_info = load_host_info(Path::new(state_dir), name)?;
-    let mut pairing_file = RpPairingFile::generate(name);
+    let mut pairing_file = new_pairing_file(&host_info);
 
     let listener = bind_pairing_listener(port).await?;
     let port = listener.local_addr()?.port();
@@ -257,9 +307,29 @@ pub async fn pair_host(state_dir: &str, output: &str, name: &str, port: u16) -> 
     pair_host_until(state_dir, output, name, port, stop).await
 }
 
+/// Pairs over the trusted USB connection, where the iPhone asks nothing, and saves the record.
+pub async fn pair_usb(udid: &str, state_dir: &str, output: &str, name: &str) -> Result<Value> {
+    let host_info = load_host_info(Path::new(state_dir), name)?;
+    let mut pairing_file = new_pairing_file(&host_info);
+    let mut mux = UsbmuxdConnection::default().await?;
+    let device = select_usbmux_device(mux.get_devices().await?, udid)
+        .ok_or(idevice::IdeviceError::DeviceNotFound)?;
+    let provider = device.to_provider(UsbmuxdAddr::from_env_var()?, "poki-mcp");
+    let mut client = RemotePairingLockdownService::connect(&provider)
+        .await?
+        .into_client(name)?;
+    client.set_host_info(host_info);
+    client
+        .connect(&mut pairing_file, async || "000000".to_string())
+        .await?;
+    write_private(Path::new(output), &pairing_file_bytes(&pairing_file, name)?)?;
+    Ok(json!({"event":"paired","device":{"udid":udid}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use idevice::remote_pairing::{RemotePairingClient, RpPairingSocketProvider};
     use std::net::{Ipv6Addr, SocketAddrV6};
 
     #[test]
@@ -282,6 +352,141 @@ mod tests {
             0o600
         );
         let _ = fs::remove_dir_all(directory);
+    }
+
+    fn temporary_directory() -> PathBuf {
+        std::env::temp_dir().join(format!("poki-pair-host-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    /// Everything the phone is told about a computer, apart from what may be shared.
+    fn told(info: &PairableHostInfo) -> plist::Dictionary {
+        let mut told = info
+            .info_dictionary(new_pairing_file(info).identifier())
+            .into_dictionary()
+            .unwrap();
+        told.remove("name").unwrap();
+        told.remove("model").unwrap();
+        told
+    }
+
+    #[test]
+    fn two_installations_with_one_name_share_no_identifier() {
+        let (first, second) = (temporary_directory(), temporary_directory());
+        let a = told(&load_host_info(&first, "poki-mcp").unwrap());
+        let b = told(&load_host_info(&second, "poki-mcp").unwrap());
+        assert_eq!(a.len(), 6);
+        for (key, value) in &a {
+            assert_ne!(
+                Some(value),
+                b.get(key),
+                "both installations send this {key}"
+            );
+        }
+        let _ = fs::remove_dir_all(first);
+        let _ = fs::remove_dir_all(second);
+    }
+
+    #[test]
+    fn an_installation_keeps_its_identifiers_across_pairings_and_names() {
+        let directory = temporary_directory();
+        let first = load_host_info(&directory, "first-name").unwrap();
+        let second = load_host_info(&directory, "second-name").unwrap();
+        assert_eq!(told(&first), told(&second));
+        assert_ne!(
+            new_pairing_file(&first).public_key_bytes(),
+            new_pairing_file(&first).public_key_bytes()
+        );
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_host_key_always_derives_these_identifiers() {
+        // Changing any of these gives every installation a second row on its iPhones.
+        let directory = temporary_directory();
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("host-identity.key"), [7u8; 16]).unwrap();
+        let info = load_host_info(&directory, "poki-mcp").unwrap();
+        assert_eq!(
+            [
+                &info.identifier,
+                &info.udid,
+                &info.serial_number,
+                &format!("{:02x?}", info.mac),
+                &format!("{:02x?}", info.bluetooth_address),
+            ],
+            [
+                "ef8140c8-67a7-4790-b722-b00e1d4489f3",
+                "504F4B49-4F5C3CB4C58005EA",
+                "POKI02B062CB",
+                "[e6, d8, 61, 78, c4, 8b]",
+                "[d6, 13, 1f, 05, 44, 30]",
+            ]
+        );
+        for address in [info.mac, info.bluetooth_address] {
+            assert_eq!(address[0] & 3, 2, "not a locally administered address");
+        }
+        assert_ne!(info.mac, info.bluetooth_address);
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    /// Runs a whole pairing, with the upstream client standing in for the iPhone or, over USB, for
+    /// this computer: both sides must accept the identity, even with the longest name.
+    #[tokio::test]
+    async fn both_pairing_directions_carry_the_installation_identity() {
+        let (ours, theirs) = (temporary_directory(), temporary_directory());
+        let name = "n".repeat(63);
+        let host_info = load_host_info(&ours, &name).unwrap();
+        let client_info = load_host_info(&theirs, &name).unwrap();
+        let (host_end, client_end) = tokio::io::duplex(64 * 1024);
+        let (host_end, client_end): (Box<dyn idevice::ReadWrite>, Box<dyn idevice::ReadWrite>) =
+            (Box::new(host_end), Box::new(client_end));
+        let (send_pin, pin) = tokio::sync::watch::channel(String::new());
+
+        let mut host_record = new_pairing_file(&host_info);
+        let mut host = PairableHost::new(RpPairingSocket::new_device(host_end), host_info.clone());
+        let mut client_record = new_pairing_file(&client_info);
+        let mut socket = RpPairingSocket::new(client_end);
+        let client_host_info = client_info.clone();
+        let (seen_by_host, seen_by_client) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::try_join!(
+                host.accept(&mut host_record, |value| async move {
+                    send_pin.send(value).unwrap();
+                }),
+                async {
+                    // accept() expects the handshake an iPhone opens with.
+                    let mut hello = plist::Value::Dictionary(plist::Dictionary::new());
+                    for key in ["_0", "handshake", "_0", "request"] {
+                        let mut outer = plist::Dictionary::new();
+                        outer.insert(key.into(), hello);
+                        hello = plist::Value::Dictionary(outer);
+                    }
+                    socket.send_plain(hello, 0).await?;
+                    socket.recv_plain().await?;
+                    let mut client = RemotePairingClient::new(socket, &name);
+                    client.set_host_info(client_host_info);
+                    client
+                        .pair(&mut client_record, || {
+                            let mut pin = pin.clone();
+                            async move {
+                                pin.wait_for(|pin| !pin.is_empty()).await.unwrap().clone()
+                            }
+                        })
+                        .await?;
+                    client.paired_peer_device().cloned()
+                }
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        for (seen, sent) in [(seen_by_host, client_info), (seen_by_client, host_info)] {
+            assert_eq!(seen.account_id, sent.identifier);
+            assert_eq!(seen.remotepairing_udid, sent.udid);
+            assert_eq!(seen.alt_irk, sent.alt_irk);
+            assert_eq!(seen.name, sent.name);
+        }
+        let _ = fs::remove_dir_all(ours);
+        let _ = fs::remove_dir_all(theirs);
     }
 
     #[test]
@@ -411,8 +616,8 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("poki-pair-host-mdns-{}", uuid::Uuid::new_v4()));
         let host_name = format!("poki-mdns-test-{}", uuid::Uuid::new_v4());
-        let identifier = RpPairingFile::generate(&host_name).identifier().to_string();
         let state = directory.join("state");
+        let identifier = load_host_info(&state, &host_name).unwrap().identifier;
         let output = directory.join("pairing.plist");
         let pairing_thread = std::thread::spawn({
             let state = state.clone();
