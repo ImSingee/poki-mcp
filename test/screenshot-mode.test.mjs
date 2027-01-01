@@ -194,8 +194,8 @@ test('the same screen encoded twice compares equal, and a small change does not'
 // The whole path: the tool, the helper's socket, ffmpeg, and take_screenshot.
 test('set_screenshot_mode moves take_screenshot to the video and back', { timeout: 40000 }, async t => {
   const requests = [];
-  let stream, seq = 0;
-  const system = await sharp({ create: { width: 180, height: 390, channels: 3, background: '#123456' } }).png().toBuffer();
+  let stream, seq = 0, elements = [];
+  let system = await sharp({ create: { width: 180, height: 390, channels: 3, background: '#123456' } }).png().toBuffer();
   const record = frame => {
     const config = frame.config ?? Buffer.alloc(0), out = Buffer.alloc(23);
     out.writeUInt32BE(19 + config.length + frame.data.length, 0);
@@ -214,7 +214,7 @@ test('set_screenshot_mode moves take_screenshot to the video and back', { timeou
       else if (request.op === 'screenshot') { await writeFile(request.path, system); reply({ saved: true }); }
       else if (request.op === 'device_info') reply({ scale: 3, properties: {} });
       else if (request.op === 'tap') reply({ sent: true });
-      else reply({ elements: [] });
+      else reply({ elements });
     });
   });
   const session = new Session(new Coordination());
@@ -249,6 +249,11 @@ test('set_screenshot_mode moves take_screenshot to the video and back', { timeou
   await call('take_screenshot');
   assert.ok(performance.now() - tapped > 500);
   assert.equal(requests.filter(op => op === 'screenshot').length, before, 'a screenshot went to the screenshot service');
+  // The app turns and the video does not: a caller that only takes screenshots still gets the turned screen.
+  const turned = await sharp({ create: { width: 390, height: 180, channels: 3, background: '#123456' } }).png().toBuffer();
+  system = turned;
+  elements = [{ role: 'Application', frame: { x: 0, y: 0, width: 130, height: 60 } }];
+  assert.match(textOf(await call('take_screenshot')), /Screen: 130 × 60 points/);
   const off = JSON.parse(textOf(await call('set_screenshot_mode', { mode: 'system' })));
   assert.deepEqual(off, { was_on: true, mode: 'system' });
   assert.match(textOf(await call('take_screenshot')), /developer screenshot service/);

@@ -149,8 +149,9 @@ export class StreamScreenshots {
   size(id) { return this.modes.get(id)?.size; }
 
   // The screen now: { png, width, height } in points with the full-size picture, { fallback } when the
-  // stream cannot show it, or undefined when the mode is off.
-  async capture(id, { measure, signal } = {}) {
+  // stream cannot show it, or undefined when the mode is off. `orient()` has accessibility say how the
+  // screen is turned (noteOrientation): a rotation leaves no trace in a video that does not rotate.
+  async capture(id, { measure, orient, signal } = {}) {
     const mode = this.modes.get(id);
     if (!mode) return undefined;
     if (performance.now() >= mode.until) { this.expire(mode); return undefined; }
@@ -158,7 +159,9 @@ export class StreamScreenshots {
     const down = mode.viewer.hub.sourceError();
     if (down) return { fallback: down };
     let picture;
-    try { picture = await this.picture(await mode.viewer.hub.freshKeyFrame({ signal })); }
+    // At the same time as the picture, so it adds no wait of its own. Without an answer the last known orientation stands.
+    const oriented = Promise.race([Promise.resolve(orient?.()).catch(() => {}), new Promise(done => setTimeout(done, orient ? 2500 : 0).unref())]);
+    try { picture = await this.picture(await mode.viewer.hub.freshKeyFrame({ signal })); await oriented; }
     catch (error) {
       if (signal?.aborted) throw error;
       mode.failure = error.message; mode.retryAt = performance.now() + this.retryAfterMs;

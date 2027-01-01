@@ -205,7 +205,7 @@ export class DeviceContext {
     // does not, and the picture itself reaches this computer a moment late.
     if (video) await this.settle();
     const started = new Date().toISOString();
-    const streamed = video ? await streamScreenshots.capture(target.id, { measure: () => this.systemScreenshot(target), signal: signal() }) : undefined;
+    const streamed = video ? await streamScreenshots.capture(target.id, { measure: () => this.systemScreenshot(target), orient: () => this.bridge({ op: 'ax', wait_ms: 2000 }), signal: signal() }) : undefined;
     const shot = streamed?.png ? { original: streamed.png, width: streamed.width, height: streamed.height, scale: await this.scale(target) } : streamed?.frame ?? await this.systemScreenshot(target);
     const note = streamed?.fallback ?? streamScreenshots.takeNotice(target.id);
     const { original, width, height, scale } = shot;
