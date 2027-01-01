@@ -1,6 +1,6 @@
 # Native device bridge
 
-The standalone Rust program in `native/bridge/` uses the public protocol interfaces of the pinned `idevice` revision without modifying upstream. Media session initialization adapts MIT-licensed code from `jkcoxson/idevice`. The source files retain provenance, and `LICENSE.idevice` retains the license.
+The standalone Rust program in `native/bridge/` uses the public protocol interfaces of the pinned `idevice` revision. `bin/build-idevice` applies one patch to that revision, [patches/idevice-host-identity.patch](patches/idevice-host-identity.patch), so that each installation pairs under its own identity; nothing else upstream is modified. Media session initialization adapts MIT-licensed code from `jkcoxson/idevice`. The source files retain provenance, and `LICENSE.idevice` retains the license.
 
 Build with `./bin/build-native`. This remaps build paths before producing `build/poki-native`.
 

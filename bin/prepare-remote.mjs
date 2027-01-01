@@ -5,10 +5,10 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { stateDir, idevice, pokiNative } from '../src/config.mjs';
 import { registerRemote, validId, validPort, validHost, isBonjour } from '../src/pairing/registry.mjs';
-import { startPairHost, stagePairing, completeWirelessPairing, discardStaging, defaultHostName, defaultRemotePort, advertisingInstruction, pinInstruction } from '../src/pairing/wireless.mjs';
+import { startPairHost, stagePairing, completeWirelessPairing, discardStaging, defaultHostName, defaultRemotePort, advertisingInstruction, pinInstruction, helperError } from '../src/pairing/wireless.mjs';
 
 const exec = promisify(execFile);
-const usage = 'Usage: node bin/prepare-remote.mjs DEVICE_ID IP_OR_BONJOUR_HOST [PORT]\n   or: node bin/prepare-remote.mjs --wireless [IP_OR_BONJOUR_HOST] [--port PORT] [--name HOST_NAME]\nUse an IP address or a .local host.';
+const usage = 'Usage: node bin/prepare-remote.mjs DEVICE_ID IP_OR_BONJOUR_HOST [PORT] [--name HOST_NAME]\n   or: node bin/prepare-remote.mjs --wireless [IP_OR_BONJOUR_HOST] [--port PORT] [--name HOST_NAME]\nUse an IP address or a .local host.';
 
 function nextStep(host, wireless) {
   const first = wireless ? ' The first connection verifies the new pairing over the network.' : '';
@@ -17,9 +17,12 @@ function nextStep(host, wireless) {
     : `Start Poki and call list_devices while Wi-Fi is connected.${first} For Tailscale, keep both devices connected and keep the daemon running when switching to cellular.`;
 }
 
-async function prepareUsb([id, host, portText = '49152']) {
+async function prepareUsb(args) {
+  const named = args.indexOf('--name');
+  const [name = defaultHostName()] = named < 0 ? [] : args.splice(named, 2).slice(1);
+  const [id, host, portText = '49152'] = args;
   const port = Number(portText);
-  if (!id || !validId(id) || !validHost(host) || !validPort(port)) throw new Error(usage + ' Connect the trusted iPhone by USB and Wi-Fi first.');
+  if (!id || !validId(id) || !validHost(host) || !validPort(port) || !name) throw new Error(usage + ' Connect the trusted iPhone by USB and Wi-Fi first.');
   const { devices } = JSON.parse((await exec(pokiNative, ['--list-usb'], { timeout: 8000 })).stdout);
   if (!devices.some(d => d.id === id && d.connection === 'USB')) throw new Error('The selected iPhone must be connected over USB for initial pairing.');
   const directory = join(stateDir, 'remote', id);
@@ -29,16 +32,15 @@ async function prepareUsb([id, host, portText = '49152']) {
   try { await stat(pairing); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    try { await exec(idevice, ['--udid', id, 'remotepairing_lockdown', 'pair', 'poki-mcp', pairing], { timeout: 45000 }); }
-    catch { throw new Error('USB RemotePairing did not complete. Keep the trusted iPhone connected and unlocked.'); }
-    // The upstream CLI can return exit 0 on failure. Require its actual output artifact.
-    await stat(pairing);
+    // Not idevice-tools' own pair command: it reports the same serial number for every computer.
+    try { await exec(pokiNative, ['--pair-usb', id, join(stateDir, 'remote', 'host'), pairing, name], { timeout: 45000 }); }
+    catch (error) { throw new Error(`USB RemotePairing did not complete. Keep the trusted iPhone connected and unlocked. ${helperError(error.stderr ?? '')}`.trim()); }
   }
   await chmod(pairing, 0o600);
   const verification = await exec(idevice, ['--udid', id, 'remotepairing_lockdown', 'verify', pairing, 'poki-mcp'], { timeout: 30000 });
   if (!verification.stdout.includes('the device recognizes this pairing record')) throw new Error('The iPhone did not verify the saved pairing record. Keep it trusted, unlocked, and connected over USB. Rename remote/DEVICE_ID/pairing.plist in this installation\'s private state directory, then run prepare-remote again. See docs/remote-iphone.md.');
-  const name = JSON.parse((await exec(idevice, ['--udid', id, 'lockdown', 'get', 'DeviceName'], { timeout: 15000 })).stdout);
-  await registerRemote(id, name, host, port, pairing);
+  const deviceName = JSON.parse((await exec(idevice, ['--udid', id, 'lockdown', 'get', 'DeviceName'], { timeout: 15000 })).stdout);
+  await registerRemote(id, deviceName, host, port, pairing);
   console.log(JSON.stringify({ paired: true, device: id, next: nextStep(host, false) }));
 }
 

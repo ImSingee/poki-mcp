@@ -533,6 +533,9 @@ async fn main() {
             let port = args[5].parse::<u16>()?;
             return pair_host::pair_host(&args[2], &args[3], &args[4], port).await;
         }
+        if args.len() == 6 && args[1] == "--pair-usb" {
+            return pair_host::pair_usb(&args[2], &args[3], &args[4], &args[5]).await;
+        }
         if args.len() == 4 && args[1] == "--local-server" {
             return remote::serve_local(&args[2], &args[3]).await;
         }

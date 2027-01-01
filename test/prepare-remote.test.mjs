@@ -17,16 +17,16 @@ test('remote setup persists a Bonjour host for future resolution and preserves I
   const log = join(dir, 'calls');
   const fake = `#!${process.execPath}
 import { appendFileSync, writeFileSync } from 'node:fs';
-appendFileSync(process.env.SETUP_CALLS, 'call\\n');
 const a=process.argv.slice(2);
-if(a.includes('pair'))writeFileSync(a.at(-1),'synthetic pairing record');
+appendFileSync(process.env.SETUP_CALLS, JSON.stringify(a)+'\\n');
+if(a[0]==='--pair-usb')writeFileSync(a[3],'synthetic pairing record');
 else if(a.includes('verify'))console.log('the device recognizes this pairing record');
 else if(a.includes('DeviceName'))console.log(JSON.stringify('Synthetic phone'));
 else if(a[0]==='--list-usb')console.log(JSON.stringify({usbmuxd:true,devices:[{id:'synthetic-phone',connection:'USB'}]}));
 else process.exit(2);
 `;
   for (const name of ['poki-native', 'idevice']) await writeFile(join(dir, 'bin', name), fake, { mode: 0o755 });
-  const run = (host, state) => spawnSync(process.execPath, [join(dir, 'bin/prepare-remote.mjs'), 'synthetic-phone', host], {
+  const run = (host, state, extra = []) => spawnSync(process.execPath, [join(dir, 'bin/prepare-remote.mjs'), 'synthetic-phone', host, ...extra], {
     encoding: 'utf8', env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH,
       POKI_MCP_STATE_DIR: state, IDEVICE_TOOLS: join(dir, 'bin/idevice'), POKI_NATIVE: join(dir, 'bin/poki-native'), SETUP_CALLS: log },
   });
@@ -43,6 +43,20 @@ else process.exit(2);
       assert.doesNotMatch(next, /cellular/);
     } else assert.match(next, /Tailscale/);
   }
+  // Poki's own helper pairs, with this state directory's identity: idevice-tools would report the
+  // same serial number for every computer, and the iPhone would show them as one.
+  const calls = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const state = join(dir, 'state-0'), pairing = join(state, 'remote/synthetic-phone/pairing.plist');
+  assert.ok((await calls()).every(args => !args.includes('pair')));
+  const paired = async () => (await calls()).filter(args => args[0] === '--pair-usb' && args[3] === pairing);
+  assert.deepEqual(await paired(), [['--pair-usb', 'synthetic-phone', join(state, 'remote/host'), pairing, 'poki-mcp']]);
+  // A working pairing is verified and kept, never replaced.
+  assert.equal(run('phone.local', state).status, 0);
+  assert.equal((await paired()).length, 1);
+  // --name names this computer on the iPhone.
+  const named = join(dir, 'named');
+  assert.equal(run('phone.local', named, ['--name', 'devbox']).status, 0);
+  assert.equal((await calls()).find(args => args[0] === '--pair-usb' && args[2] === join(named, 'remote/host')).at(-1), 'devbox');
   const before = await readFile(log, 'utf8');
   for (const host of ['example.com', 'phone', '-phone.local', 'phone..local', 'phone.local:1234', 'phone.local/path', 'phone.local\n']) {
     const result = run(host, join(dir, 'invalid'));

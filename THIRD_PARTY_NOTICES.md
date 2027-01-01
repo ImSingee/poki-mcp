@@ -4,7 +4,7 @@ The root AGPL-3.0-only license covers original Poki code. Poki's brand assets, i
 
 ## idevice
 
-Poki MCP uses [jkcoxson/idevice](https://github.com/jkcoxson/idevice) at commit `89702099f4d7552f704f93b4526756abda319ceb`, downloaded by setup into `.deps/idevice`. The upstream library and command-line tools are MIT licensed. The complete notice is retained in [native/bridge/LICENSE.idevice](native/bridge/LICENSE.idevice).
+Poki MCP uses [jkcoxson/idevice](https://github.com/jkcoxson/idevice) at commit `89702099f4d7552f704f93b4526756abda319ceb`, downloaded by setup into `.deps/idevice` and modified by [native/patches/idevice-host-identity.patch](native/patches/idevice-host-identity.patch). The upstream library and command-line tools are MIT licensed. The complete notice is retained in [native/bridge/LICENSE.idevice](native/bridge/LICENSE.idevice).
 
 [native/bridge/src/stream.rs](native/bridge/src/stream.rs) adapts code from the pinned upstream [tools/src/coredevice_stream.rs](https://github.com/jkcoxson/idevice/blob/89702099f4d7552f704f93b4526756abda319ceb/tools/src/coredevice_stream.rs). The rest of the bridge calls upstream protocol APIs. The pinned [upstream license](https://github.com/jkcoxson/idevice/blob/89702099f4d7552f704f93b4526756abda319ceb/LICENSE.txt) remains applicable to that code.
 

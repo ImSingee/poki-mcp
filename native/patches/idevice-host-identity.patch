@@ -1,0 +1,188 @@
+Let Poki choose what a pairing tells the iPhone about this computer.
+
+Upstream sends the same placeholder serial number, network address and Bluetooth
+address for every computer. This adds PairableHostInfo fields for them, and
+RemotePairingClient::set_host_info for pairing over USB. The defaults are
+upstream's values. It also splits the info over several entries when it passes
+255 bytes, which upstream would truncate. bin/build-idevice applies this to the pinned revision.
+
+diff --git a/idevice/src/remote_pairing/mod.rs b/idevice/src/remote_pairing/mod.rs
+index 8f45b86ea20b..1e08cd98cf8d 100644
+--- a/idevice/src/remote_pairing/mod.rs
++++ b/idevice/src/remote_pairing/mod.rs
+@@ -49,6 +49,7 @@ pub struct RemotePairingClient<R: RpPairingSocketProvider> {
+     sequence_number: usize,
+     encrypted_sequence_number: u64,
+     sending_host: String,
++    host_info: Option<PairableHostInfo>,
+ 
+     /// The shared secret from X25519 (pair-verify) or SRP (initial pairing).
+     /// Used as PSK for the TLS tunnel and to derive per-message encryption keys.
+@@ -72,6 +73,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
+             sequence_number: 0,
+             encrypted_sequence_number: 0,
+             sending_host: sending_host.to_string(),
++            host_info: None,
+             encryption_key: initial_key,
+             client_cipher,
+             server_cipher,
+@@ -79,6 +81,12 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
+         }
+     }
+ 
++    /// Sets what [`Self::pair`] tells the device about this computer. Without it, every computer
++    /// reports the same placeholder serial number and addresses.
++    pub fn set_host_info(&mut self, host_info: PairableHostInfo) {
++        self.host_info = Some(host_info);
++    }
++
+     fn derive_main_ciphers(key: &[u8]) -> (ChaCha20Poly1305, ChaCha20Poly1305) {
+         let hk = Hkdf::<sha2::Sha512>::new(None, key);
+         let mut okm = [0u8; 32];
+@@ -631,18 +639,21 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
+ 
+         let signature = pairing_file.e_private_key.sign(&signbuf);
+ 
+-        let device_info = crate::plist!({
+-            "altIRK": b"\xe9\xe8-\xc0jIykVoT\x00\x19\xb1\xc7{".to_vec(),
+-            "btAddr": "11:22:33:44:55:66",
+-            "mac": b"\x11\x22\x33\x44\x55\x66".to_vec(),
+-            "remotepairing_serial_number": "AAAAAAAAAAAA",
+-            "accountID": pairing_file.identifier.as_str(),
+-            "model": "computer-model",
+-            "name": self.sending_host.as_str()
+-        });
++        let device_info = match &self.host_info {
++            Some(host_info) => host_info.info_dictionary(&pairing_file.identifier),
++            None => crate::plist!({
++                "altIRK": b"\xe9\xe8-\xc0jIykVoT\x00\x19\xb1\xc7{".to_vec(),
++                "btAddr": "11:22:33:44:55:66",
++                "mac": b"\x11\x22\x33\x44\x55\x66".to_vec(),
++                "remotepairing_serial_number": "AAAAAAAAAAAA",
++                "accountID": pairing_file.identifier.as_str(),
++                "model": "computer-model",
++                "name": self.sending_host.as_str()
++            }),
++        };
+         let device_info = opack::plist_to_opack(&device_info);
+ 
+-        let tlv = tlv::serialize_tlv8(&[
++        let mut entries = vec![
+             tlv::TLV8Entry {
+                 tlv_type: tlv::PairingDataComponentType::Identifier,
+                 data: pairing_file.identifier.as_bytes().to_vec(),
+@@ -655,11 +666,13 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
+                 tlv_type: tlv::PairingDataComponentType::Signature,
+                 data: signature.to_vec(),
+             },
+-            tlv::TLV8Entry {
+-                tlv_type: tlv::PairingDataComponentType::Info,
+-                data: device_info,
+-            },
+-        ]);
++        ];
++        // The info passes 255 bytes with a long name, more than one entry can hold.
++        entries.extend(responder::chunk_tlv(
++            tlv::PairingDataComponentType::Info,
++            &device_info,
++        ));
++        let tlv = tlv::serialize_tlv8(&entries);
+ 
+         let key = Key::from_slice(&setup_encryption_key); // 32 bytes
+         let cipher = ChaCha20Poly1305::new(key);
+diff --git a/idevice/src/remote_pairing/responder.rs b/idevice/src/remote_pairing/responder.rs
+index 891cfdb05d87..d19e86a6889a 100644
+--- a/idevice/src/remote_pairing/responder.rs
++++ b/idevice/src/remote_pairing/responder.rs
+@@ -67,9 +67,34 @@ pub struct PairableHostInfo {
+     /// Advertise pinless pairing support. When enabled, pair-setup uses Apple's
+     /// conventional all-zero setup code instead of a user-entered random PIN.
+     pub allows_pinless_pairing: bool,
++    /// Serial number reported in the pairing record's info. Give every computer its own value.
++    pub serial_number: String,
++    /// Network address reported in the pairing record's info. Give every computer its own value.
++    pub mac: [u8; 6],
++    /// Bluetooth address reported in the pairing record's info. Give every computer its own value.
++    pub bluetooth_address: [u8; 6],
+ }
+ 
+ impl PairableHostInfo {
++    /// The info dictionary a phone stores for this computer, before OPACK encoding.
++    /// `account_id` is the pairing file's identifier.
++    pub fn info_dictionary(&self, account_id: &str) -> Value {
++        let bluetooth_address = self
++            .bluetooth_address
++            .map(|byte| format!("{byte:02x}"))
++            .join(":");
++        plist!({
++            "altIRK": self.alt_irk.to_vec(),
++            "btAddr": bluetooth_address,
++            "mac": self.mac.to_vec(),
++            "remotepairing_serial_number": self.serial_number.as_str(),
++            "accountID": account_id,
++            "remotepairing_udid": self.udid.as_str(),
++            "model": self.model.as_str(),
++            "name": self.name.as_str()
++        })
++    }
++
+     /// Creates host info for the given name/model with a freshly generated random
+     /// `alt_irk`. Persist [`Self::alt_irk`] so reconnecting devices keep working.
+     pub fn generate(name: impl Into<String>, model: impl Into<String>) -> Self {
+@@ -118,6 +143,9 @@ impl Default for PairableHostInfo {
+             wire_protocol_version: 26,
+             alt_irk: [0u8; 16],
+             allows_pinless_pairing: false,
++            serial_number: "AAAAAAAAAAAA".to_string(),
++            mac: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66],
++            bluetooth_address: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66],
+         }
+     }
+ }
+@@ -435,18 +463,9 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
+         signbuf.extend_from_slice(&ltpk);
+         let signature = pairing_file.e_private_key.sign(&signbuf);
+ 
+-        let info = opack::plist_to_opack(&plist!({
+-            "altIRK": self.host_info.alt_irk.to_vec(),
+-            "btAddr": "11:22:33:44:55:66",
+-            "mac": vec![0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66],
+-            "remotepairing_serial_number": "AAAAAAAAAAAA",
+-            "accountID": pairing_file.identifier.as_str(),
+-            "remotepairing_udid": self.host_info.udid.as_str(),
+-            "model": self.host_info.model.as_str(),
+-            "name": self.host_info.name.as_str()
+-        }));
+-
+-        tlv::serialize_tlv8(&[
++        let info = opack::plist_to_opack(&self.host_info.info_dictionary(&pairing_file.identifier));
++
++        let mut entries = vec![
+             tlv::TLV8Entry {
+                 tlv_type: Tt::Identifier,
+                 data: pairing_file.identifier.as_bytes().to_vec(),
+@@ -459,11 +478,10 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
+                 tlv_type: Tt::Signature,
+                 data: signature.to_vec(),
+             },
+-            tlv::TLV8Entry {
+-                tlv_type: Tt::Info,
+-                data: info,
+-            },
+-        ])
++        ];
++        // The info passes 255 bytes with a long name, more than one entry can hold.
++        entries.extend(chunk_tlv(Tt::Info, &info));
++        tlv::serialize_tlv8(&entries)
+     }
+ 
+     /// Send a plain (`message.plain`) envelope, bumping our sequence counter.
+@@ -515,7 +533,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
+ }
+ 
+ /// Split `data` into TLV entries of at most 255 bytes each (the TLV length limit).
+-fn chunk_tlv(tlv_type: Tt, data: &[u8]) -> Vec<tlv::TLV8Entry> {
++pub(super) fn chunk_tlv(tlv_type: Tt, data: &[u8]) -> Vec<tlv::TLV8Entry> {
+     data.chunks(255)
+         .map(|chunk| tlv::TLV8Entry {
+             tlv_type,

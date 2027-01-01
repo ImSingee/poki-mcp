@@ -20,19 +20,23 @@ For LAN-only use, see [LAN addresses that change with DHCP](#lan-addresses-that-
    node bin/prepare-remote.mjs --wireless [HOST] [--port PORT] [--name HOST_NAME]
    ```
 
-   The computer advertises itself as a pairable host. On the iPhone, open Settings › Privacy & Security › Developer Mode, tap **Pair with HOST_NAME**, and enter the six-digit code printed by the command. `HOST_NAME` defaults to `poki-mcp`. When `HOST` is omitted, Poki saves the LAN address that paired. That address can change with DHCP, so on a LAN prefer the phone's advertised `.local` name as `HOST` (see [LAN addresses that change with DHCP](#lan-addresses-that-change-with-dhcp)); pass the iPhone's Tailscale address as `HOST` when the long-term route should use Tailscale. `PORT` is the iPhone's RemotePairing service port and defaults to `49152`.
+   The computer advertises itself as a pairable host. On the iPhone, open Settings › Privacy & Security › Developer Mode, tap **Pair with HOST_NAME**, and enter the six-digit code printed by the command. `HOST_NAME` defaults to `poki-mcp`; with several computers, give each its own name to tell them apart on the iPhone. When `HOST` is omitted, Poki saves the LAN address that paired. That address can change with DHCP, so on a LAN prefer the phone's advertised `.local` name as `HOST` (see [LAN addresses that change with DHCP](#lan-addresses-that-change-with-dhcp)); pass the iPhone's Tailscale address as `HOST` when the long-term route should use Tailscale. `PORT` is the iPhone's RemotePairing service port and defaults to `49152`.
 
    The wireless pairing itself is LAN/mDNS-only. It does not cross Tailscale directly; pair on the LAN first, then use the Tailscale address in the saved configuration.
 
    **USB bootstrap (all supported iOS versions).** Connect the trusted, unlocked iPhone over USB and Wi-Fi, then run:
 
    ```sh
-   node bin/prepare-remote.mjs DEVICE_ID IP_OR_BONJOUR_HOST [PORT]
+   node bin/prepare-remote.mjs DEVICE_ID IP_OR_BONJOUR_HOST [PORT] [--name HOST_NAME]
    ```
 
    This verifies a RemotePairing record over the existing trusted USB connection.
 
    In every mode the pairing key remains in the private state directory. Ordinary operations never trigger a new pairing flow.
+
+   **How this computer appears on the iPhone.** Each installation pairs with its own identifier, serial number, and network and Bluetooth addresses, so that the iPhone can list every computer separately. They are made up from a random key in `remote/host/host-identity.key` in the state directory, not read from the hardware, and stay the same across restarts, upgrades, and new pairings. Do not copy a state directory to another computer: both would then be the same computer to the iPhone.
+
+   Older versions sent the same serial number and addresses from every computer, and the iPhone could show several of them as one row; removing that row removed all of their pairings. An existing pairing keeps working after an update, but the iPhone keeps what it was told when it paired: pair again to get a separate row. Removing an old shared row also removes the other computers in it, which then need pairing again.
 
    **Developer disk image.** Touch and text input need displayservice, which the developer disk image (DDI) provides. `pair_device` installs it through cryptexd over the RemotePairing tunnel; when `list_devices` later reports `display_service: false` for the device, call `pair_device` with `device` set to its id to install it again. Over the tunnel the computer needs internet access for Apple's personalization (`gs.apple.com`). When the iPhone refuses the installation over the tunnel, connect USB once and run `node bin/prepare-device.mjs DEVICE_ID`.
 4. Use Poki with the same state directory. Call `take_screenshot` with this device's ID as `device` while Wi-Fi is connected. Confirm the actual screen before disconnecting USB or leaving the LAN.
