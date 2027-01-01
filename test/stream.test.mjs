@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFileSync } from 'node:fs';
 import { describe, nalUnits } from '../src/stream/codec.mjs';
-import { Screens } from '../src/stream/hub.mjs';
+import { idleMinutes, Screens } from '../src/stream/hub.mjs';
 import { Flow, STALE_MS } from '../src/stream/flow.mjs';
 import { Track } from '../src/stream/track.mjs';
 import { ffmpegAvailable, JpegSplitter, Transcoder } from '../src/stream/transcode.mjs';
@@ -651,6 +651,13 @@ test('a dropped subscription is not taken again while the device is unavailable'
   assert.equal(native.subscriptions.length, 1, 'a subscription was taken while the phone was being paired again');
   unavailable = undefined;
   await until(() => native.subscriptions.length === 2, 8000);
+});
+
+test('an idle stream is paused after 5 minutes unless POKI_SCREEN_IDLE_MINUTES says otherwise', () => {
+  assert.equal(idleMinutes({}), 5);
+  assert.equal(idleMinutes({ POKI_SCREEN_IDLE_MINUTES: '20' }), 20);
+  assert.equal(idleMinutes({ POKI_SCREEN_IDLE_MINUTES: '0' }), 0);
+  for (const value of ['-1', 'soon']) assert.equal(idleMinutes({ POKI_SCREEN_IDLE_MINUTES: value }), 5);
 });
 
 test('an idle stream is paused, unless a tool is using the device', async t => {

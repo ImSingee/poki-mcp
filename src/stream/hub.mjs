@@ -30,7 +30,7 @@ export const MAX_VIEWERS = 8;
 export const jpegFps = (env = process.env) => { const value = Number(env.POKI_SCREEN_JPEG_FPS ?? 10); return Number.isFinite(value) && value >= 0 ? value : 10; };
 // Minutes without input in the panel or a tool call on the device before a stream is paused
 // (POKI_SCREEN_IDLE_MINUTES, 0 to never pause).
-export const idleMinutes = (env = process.env) => { const value = Number(env.POKI_SCREEN_IDLE_MINUTES ?? 20); return Number.isFinite(value) && value >= 0 ? value : 20; };
+export const idleMinutes = (env = process.env) => { const value = Number(env.POKI_SCREEN_IDLE_MINUTES ?? 5); return Number.isFinite(value) && value >= 0 ? value : 5; };
 // How long a WebRTC peer stays open after the view was told its stream ended, for that message to arrive.
 const RTC_ENDED_CLOSE_MS = 250;
 // How long the phone's media session may be down before viewers are told the picture is not live:
