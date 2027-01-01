@@ -115,7 +115,7 @@ async function reply(ctx, seen, { full = false, actions = [], error } = {}) {
   const shown = full || fresh ? lines : lines.filter((line, index) => line.isNew || index < lineLimit);
   const app = seen.foreground ? (seen.foreground.name ?? seen.foreground.bundle_id ?? `pid ${seen.foreground.pid}`) : 'unknown';
   const header = [
-    `app: ${app}   read: ${new Date().toISOString()} (${seen.ms} ms, ${seen.source})${seen.note ? `   note: ${seen.note}` : ''}`,
+    `app: ${app}   read: ${new Date().toISOString()} (${seen.ms} ms, ${seen.source})${seen.note ? `   note: ${seen.note}` : ''}${seen.frame.capture?.note ? `   screenshot: ${seen.frame.capture.note}` : ''}`,
     ...actions.map(a => `did: ${a}`),
     ...(error ? [`error: ${error}`] : []),
     fresh ? `elements (${lines.length}):` : `elements (${lines.length}; + = new since the last read):`,

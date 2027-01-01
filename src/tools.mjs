@@ -111,11 +111,12 @@ const extra = [
   ['pairing_status', 'Report a pairing job from pair_device: its state (starting, advertising, pin, paired, registering, mounting_ddi, ready, failed, cancelled), the PIN to type on the iPhone while the state is pin, the paired device id once known, and for a failure its reason and the action to take. Poll it about every two seconds until terminal is true.', z.object({ job: z.string().min(1).describe('The job id pair_device returned.') }), true],
   ['pairing_cancel', 'Cancel a pairing job (for the pairing view). The iPhone stops offering this computer. A pairing the iPhone had already accepted is removed again, except for a phone registered before the job, which stays registered; the result\'s note says which happened, and when the removal failed, how to clean it up.', z.object({ job: z.string().min(1) }), false],
   ['enter_passcode', 'Type the passcode the person saved for this iPhone (in the passcode view, save_passcode) into its lock screen\'s passcode entry. Use it only when the iPhone is locked and passcode_saved in list_devices is true. First bring up the lock screen\'s passcode entry yourself (wake the iPhone with press_button; swipe up or tap only when the entry is not already present), then call enter_passcode right away without typing anything yourself: digits already on the keypad cannot be seen and would make the attempt wrong. It types only when the lock screen\'s passcode entry is confirmed in front and its passcode field shows no text; otherwise, or without a saved passcode, nothing is entered. The reply reports sent separately from unlock_status (unlocked or unknown) and includes the foreground screen when readable. Continue from that screen when unlocked. Unknown is inconclusive. Never retry automatically.', z.object({ device }), false],
+  ['set_screenshot_mode', 'Choose where this iPhone\'s screenshots come from. mode "video" takes every screenshot (take_screenshot, save_screenshot, observe_device, look, do and the reads inside other tools) from the iPhone\'s live screen video for the given minutes, with no screen panel needed: turn it on before a long automation that looks at the screen constantly, and back to "system" when the task is done. It ends by itself when the minutes are over; calling it again with "video" sets a new end. Each picture is made after the request, never an older one; when the video cannot give one, that screenshot comes from the screenshot service and says so. Pictures come at most about once a second and are video-compressed, so very small text can be less sharp. The iPhone\'s camera and microphone stay busy and it keeps encoding video the whole time, which can warm it. Physical iPhones only; this computer needs ffmpeg.', z.object({ device, mode: z.enum(['video', 'system']), minutes: z.number().min(1).max(240).default(60).describe('How long "video" lasts (1 to 240, default 60).') }), false],
   ['unpair_device', 'Remove a wirelessly paired (RemotePairing) iPhone from this computer: stops its pairing job, ends every session\'s work and leases on it, closes its connection and helper, and deletes its saved pairing. It disappears from list_devices at once. USB pairing is not changed. The reply says how to remove this computer on the iPhone too.', z.object({ device }), false],
 ];
 // Pairing tools act on this computer's pairing state, not inside a device's queue (see unqueuedTools).
 export const pairingTools = new Set(['pair_device', 'pairing_status', 'pairing_cancel', 'unpair_device']);
-for (const definition of extra) { definitions.push(definition); if (!pairingTools.has(definition[0])) stepSchemas.set(definition[0], () => definition[0] === 'poki_mcp_status' ? definition[2] : z.object({})); }
+for (const definition of extra) { definitions.push(definition); if (!pairingTools.has(definition[0])) stepSchemas.set(definition[0], () => definition[0] === 'poki_mcp_status' ? definition[2] : definition[0] === 'set_screenshot_mode' ? definition[2].omit({ device: true }) : z.object({})); }
 // The live screen (src/stream): show_screen for the model, the screen_* tools for the screen view.
 for (const definition of screenDefinitions) definitions.push(definition);
 export { screenTools };
@@ -143,6 +144,7 @@ const pairingHints = {
   pairing_status: { title: 'Pairing progress', destructiveHint: false, idempotentHint: true, openWorldHint: false },
   pairing_cancel: { title: 'Cancel pairing', destructiveHint: false, idempotentHint: true, openWorldHint: false },
   unpair_device: { title: 'Remove a wireless pairing', destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  set_screenshot_mode: { title: 'Choose the screenshot source', destructiveHint: false, idempotentHint: true, openWorldHint: false },
   show_screen: { title: 'Show the iPhone screen', destructiveHint: false, idempotentHint: true, openWorldHint: false },
   screen_input: { title: 'Touch the iPhone screen', destructiveHint: true, idempotentHint: false, openWorldHint: false },
   screen_takeover: { title: 'Take over the iPhone', destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -154,7 +156,7 @@ const profile = (env = process.env) => env.POKI_TOOL_PROFILE ?? 'default';
 // tool only to whom its ui.visibility names.
 // So are the screen tools: show_screen for the agent, the others for the screen view, and the
 // passcode tools: save_passcode for the agent, the others for the passcode view.
-const listedFor = name => new Set([...(name === 'cua' ? cua.tools : defaultTools), ...pairingTools, ...screenTools, ...passcodeTools]);
+const listedFor = name => new Set([...(name === 'cua' ? cua.tools : defaultTools), 'set_screenshot_mode', ...pairingTools, ...screenTools, ...passcodeTools]);
 
 export function createServer(call) {
   const computerUse = profile() === 'cua', listed = listedFor(profile());

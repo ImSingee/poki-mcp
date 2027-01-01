@@ -17,6 +17,7 @@ import { definitions, stepSchema, sessionTools, approvedTools, hostGated, pairin
 import { runScreenTool } from './stream/tools.mjs';
 import { runPasscodeTool } from './passcode-tools.mjs';
 import { screens } from './stream/hub.mjs';
+import { streamScreenshots, sameScreen } from './stream/screenshots.mjs';
 import { platformTool, inventorySimulators, simulatorModels, readSettings, closePlatform } from './platform.mjs';
 import { interaction, promptWarning, readScreen, describeScreen, screenChanged, whatMoved, justReadMs, confirmAfterMs, launchWithinMs, launchPollMs } from './interaction.mjs';
 import { approvalMode, approvalNames, approvalRecord, askApproval, currentApproval } from './approval.mjs';
@@ -161,6 +162,11 @@ export class DeviceContext {
     if (target.kind === 'simulator') return simulatorRequest(target.id, request);
     const command = request.op === 'ax' ? { op: 'ax_tree', include_offscreen: request.include_offscreen ?? false, ...(request.wait_ms ? { wait_ms: Math.round(request.wait_ms) } : {}) } : request;
     const result = await nativeRequest(target, command);
+    if (request.op === 'ax' && streamScreenshots.active(target.id) && Array.isArray(result.elements)) {
+      const { width, height } = streamScreenshots.size(target.id);
+      const turned = axRootOrientation(result.elements, { width: Math.min(width, height), height: Math.max(width, height) });
+      streamScreenshots.noteOrientation(target.id, turned === null ? undefined : turned === 'rotated');
+    }
     if (request.op === 'ax') return { ...result, foreground: result.foreground_app, elements: result.elements?.map(e => ({ ...e, type: e.type ?? e.role })) };
     return result;
   }
@@ -193,8 +199,30 @@ export class DeviceContext {
   capture() { return phase('screen_capture', () => this.captureFrame()); }
   async captureFrame() {
     checkWork();
-    const started = new Date().toISOString();
     const target = await this.target();
+    const video = streamScreenshots.active(target.id);
+    // A system screenshot takes long enough for the app to react to the last input; a video picture
+    // does not, and the picture itself reaches this computer a moment late.
+    if (video) await this.settle();
+    const started = new Date().toISOString();
+    const streamed = video ? await streamScreenshots.capture(target.id, { measure: () => this.systemScreenshot(target), orient: () => this.bridge({ op: 'ax', wait_ms: 2000 }), signal: signal() }) : undefined;
+    const shot = streamed?.png ? { original: streamed.png, width: streamed.width, height: streamed.height, scale: await this.scale(target) } : streamed?.frame ?? await this.systemScreenshot(target);
+    const note = streamed?.fallback ?? streamScreenshots.takeNotice(target.id);
+    const { original, width, height, scale } = shot;
+    const data = await sharp(original).resize(width, height, { fit: 'fill' }).png().toBuffer();
+    const scene = video ? this.coordinator.scenes.get(target.id) : undefined;
+    const same = Boolean(scene) && await sameScreen(scene, data) && this.coordinator.scenes.get(target.id) === scene;
+    this.coordinator.observeFrame(target.id, data, same);
+    if (this.frame?.revision !== this.coordinator.revision(target.id) || this.frame?.device !== target.id || this.frame?.width !== width || this.frame?.height !== height || !(same || this.frame.data.equals(data))) { this.elements=[]; this.elementsAt=0; }
+    checkWork();
+    this.frame = { id: randomUUID(), device: target.id, revision: this.coordinator.revision(target.id), width, height, scale, data, original, at: Date.now(), capture_started_at: started, capture_completed_at: new Date().toISOString(),
+      ...(video || note ? { capture: { source: streamed?.png ? 'video' : 'system', ...(note ? { note } : {}) } } : {}) };
+    this.structureViewport = undefined;
+    this.size = { device: target.id, width, height };
+    return this.frame;
+  }
+  // One picture from the device's screenshot service (simctl on a simulator), with its size in points.
+  async systemScreenshot(target) {
     const cache = join(stateDir, 'frames');
     await mkdir(cache, { recursive: true, mode: 0o700 });
     const path = join(cache, `${randomUUID()}.png`);
@@ -206,14 +234,7 @@ export class DeviceContext {
       const original = await readFile(path), meta = await sharp(original).metadata();
       const scale = await this.scale(target);
       const width = Math.round(meta.width / scale), height = Math.round(meta.height / scale);
-      const data = await sharp(original).resize(width, height).png().toBuffer();
-      this.coordinator.observeFrame(target.id, data);
-      if (this.frame?.revision !== this.coordinator.revision(target.id) || this.frame?.device !== target.id || this.frame?.width !== width || this.frame?.height !== height || !this.frame.data.equals(data)) { this.elements=[]; this.elementsAt=0; }
-      checkWork();
-      this.frame = { id: randomUUID(), device: target.id, revision: this.coordinator.revision(target.id), width, height, scale, data, original, at: Date.now(), capture_started_at: started, capture_completed_at: new Date().toISOString() };
-      this.structureViewport = undefined;
-      this.size = { device: target.id, width, height };
-      return this.frame;
+      return { original, width, height, scale, pixels: { width: meta.width, height: meta.height } };
     } finally { await unlink(path).catch(() => {}); }
   }
   async viewport() {
@@ -412,7 +433,7 @@ export class DeviceContext {
     if (remaining > 0) await pause(remaining);
   }
   observation(frame = this.frame) {
-    return { id: frame.id, device: frame.device, width: frame.width, height: frame.height, units: 'points', capture_started_at: frame.capture_started_at, capture_completed_at: frame.capture_completed_at, structure_completed_at: frame.structure_completed_at, structure_source: frame.source ?? null, atomic: false, revision: frame.revision };
+    return { id: frame.id, device: frame.device, width: frame.width, height: frame.height, units: 'points', capture_started_at: frame.capture_started_at, capture_completed_at: frame.capture_completed_at, structure_completed_at: frame.structure_completed_at, structure_source: frame.source ?? null, ...(frame.capture ? { capture_source: frame.capture.source, ...(frame.capture.note ? { capture_note: frame.capture.note } : {}) } : {}), atomic: false, revision: frame.revision };
   }
   observationFromStructure(seen, frame) {
     const size = this.size;
@@ -558,7 +579,7 @@ export class DeviceContext {
           let prompt;
           try { prompt = { status:'checked', source:'ocr', warning:promptWarning(await this.ocr(frame)) }; }
           catch (error) { if (stopped(error)) throw error; prompt = { status:'unavailable', instruction:'Inspect the screenshot for system prompts before continuing.' }; }
-          return { content: [...text({ observation: this.observation(frame) }).content, { type: 'text', text: `Screen: ${frame.width} × ${frame.height} points. Image width: ${width} pixels. Coordinates for tools are screen points. Source: lossless device capture. Captured through the developer screenshot service; not saved to the device's Photos library.\nPrompt check: ${JSON.stringify(prompt)}` }, { type:'image',data:jpeg.toString('base64'),mimeType:'image/jpeg' }] };
+          return { content: [...text({ observation: this.observation(frame) }).content, { type: 'text', text: `Screen: ${frame.width} × ${frame.height} points. Image width: ${width} pixels. Coordinates for tools are screen points. ${frame.capture?.source === 'video' ? 'Source: the live screen video, a picture made after this request.' : `Source: lossless device capture. Captured through the developer screenshot service; not saved to the device's Photos library.${frame.capture?.note ? ` ${frame.capture.note}` : ''}`}\nPrompt check: ${JSON.stringify(prompt)}` }, { type:'image',data:jpeg.toString('base64'),mimeType:'image/jpeg' }] };
         }
         case 'save_screenshot': {
           let path = args.path ?? join(homedir(), 'Pictures', 'Poki MCP');
@@ -570,7 +591,14 @@ export class DeviceContext {
           if (!['.png','.jpg','.jpeg'].includes(extension)) throw new Error('Use a .png, .jpg or .jpeg path.');
           const frame = await this.capture();
           const data = extension === '.png' ? frame.original : await sharp(frame.original).jpeg({quality:95}).toBuffer();
-          await writeFile(path,data,{flag:args.overwrite?'w':'wx',mode:0o600}); return text({path,bytes:data.length});
+          await writeFile(path,data,{flag:args.overwrite?'w':'wx',mode:0o600}); return text({path,bytes:data.length,...(frame.capture?{capture_source:frame.capture.source,...(frame.capture.note?{capture_note:frame.capture.note}:{})}:{})});
+        }
+        case 'set_screenshot_mode': {
+          const target = await this.target();
+          if (args.mode === 'system') return text({ was_on: streamScreenshots.stop(target.id), ...streamScreenshots.status(target.id) });
+          if (target.kind !== 'physical' || target.wda) throw new Error('Video screenshots are available for iPhones reached by Poki\'s native helper only.');
+          try { return text(await streamScreenshots.start(target, { minutes: args.minutes, measure: () => this.systemScreenshot(target), signal: signal() })); }
+          catch (error) { if (stopped(error)) throw error; throw new Error(`Video screenshots were not turned on; screenshots keep coming from the screenshot service. ${error.message}`); }
         }
         case 'list_elements': return text(await this.recognize(args));
         case 'observe_device': {
@@ -838,7 +866,7 @@ export class Session {
       }
     }));
     // Whether enter_passcode can unlock it: a passcode the person saved in the passcode view.
-    return Promise.all(described.map(async device => device.kind === 'physical' ? { ...device, passcode_saved: await hasPasscode(device.id) } : device));
+    return Promise.all(described.map(async device => device.kind === 'physical' ? { ...device, ...(streamScreenshots.active(device.id) ? { screenshot_mode: streamScreenshots.status(device.id) } : {}), passcode_saved: await hasPasscode(device.id) } : device));
   }
   // The id a device argument names: an id, or the exact name of one device. A phone is known by its id
   // until it has been asked for its name, so an unmatched name asks the phones that are free.

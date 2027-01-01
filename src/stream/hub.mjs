@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { nativeSubscribe, nativeKeyframe } from '../remote.mjs';
 import { Track } from './track.mjs';
 import { Flow, readLimits } from './flow.mjs';
+import { work } from '../work.mjs';
 import { Transcoder, ffmpegCodecs, ENCODER_BACKLOG_BYTES } from './transcode.mjs';
 
 export const VIEWER_TTL_MS = 10_000;
@@ -16,6 +17,12 @@ export const KEYFRAME_INTERVAL_MS = 1000;
 // How long an encoder waits for the phone to answer a key frame request, and how often it asks.
 export const KEYFRAME_ANSWER_MS = 2000;
 const KEYFRAME_ASKS = 3;
+// How long freshKeyFrame() waits for the phone once the helper took its request (the helper restarts
+// the media session after two seconds without an answer), and in all, waiting behind the helper's
+// other requests included.
+export const FRESH_ANSWER_MS = 5000, FRESH_TOTAL_MS = 20_000;
+// The helper sends at most one request a second; asked a little later, none has to wait for its timer.
+const FRESH_SPACING_MS = KEYFRAME_INTERVAL_MS + 50;
 export const MAX_WAIT_MS = 1000;
 const RETRY_MS = [1000, 2000, 5000];
 // A transcoded track's encoder is restarted for a new bitrate at most this often, and only when
@@ -41,6 +48,8 @@ class ScreenHub {
   viewers = new Set(); tracks = new Map(); transcoders = new Map(); failed = new Map();
   subscription; starting; stopped = false; lastKeyframe = -Infinity; retry = 0; retryTimer; keyframeAsks = 0; keyframeAnswer;
   localSeq = 0; nativeBase; error;
+  // askedAt: when a key frame was last asked for; key: the last one received.
+  askedAt = -Infinity; key; keyWaiters = new Set();
   // down: why the phone's media session is down while the subscription stays open (the helper
   // reopens it), once that has lasted SOURCE_DOWN_GRACE_MS; downTimer counts that grace.
   down; downTimer;
@@ -83,6 +92,8 @@ class ScreenHub {
     // before subscribing: the first frames can arrive in the same chunk as the reply, before
     // subscribe() resolves.
     this.nativeBase = undefined;
+    // A subscription opens with a key frame, cached or asked for by the helper.
+    this.askedAt = performance.now();
     let subscription;
     subscription = await this.deps.subscribe(this.target, frame => this.receive(frame), { signal, onStatus: status => { if (!subscription || this.subscription === subscription) this.mediaStatus(status); } });
     if (this.stopped) { subscription.close(); return; }
@@ -152,7 +163,7 @@ class ScreenHub {
     const frame = { seq, key: native.key, pts_us: native.pts_us, config: native.config, data: native.data, at: performance.now() };
     this.tracks.get('hevc').push(frame);
     // The key frame asked for came: no need to ask again.
-    if (frame.key) this.newKeyframeWait();
+    if (frame.key) { this.newKeyframeWait(); this.keyReceived({ ...frame, reset: native.reset }); }
     this.pushed('hevc');
     for (const transcoder of this.transcoders.values()) transcoder.write(frame);
   }
@@ -220,7 +231,7 @@ class ScreenHub {
       if (this.stopped) return;
       this.chainKeyframeAt = performance.now();
       // A failed request is a failed attempt: the answer check below asks again.
-      this.deps.keyframe(this.target).catch(() => {});
+      this.sendKeyframe().catch(() => {});
       this.awaitKeyframe();
     };
     if (wait <= 0) { ask(); return; }
@@ -294,9 +305,95 @@ class ScreenHub {
   requestKeyframe(codec, now = performance.now()) {
     if (now - this.lastKeyframe < KEYFRAME_INTERVAL_MS) return false;
     this.lastKeyframe = now;
-    if (codec === 'hevc') this.deps.keyframe(this.target).catch(() => {});
+    if (codec === 'hevc') this.sendKeyframe().catch(() => {});
     else if (codec === 'h264') this.askSourceKeyframe();
     return true;
+  }
+
+  sendKeyframe() { this.askedAt = performance.now(); return this.deps.keyframe(this.target); }
+
+  keyReceived(key) {
+    // How late it answered: after a slow answer, the helper's repeated request may bring another.
+    key.late = key.at - this.askedAt;
+    this.key = key;
+    for (const waiter of [...this.keyWaiters]) waiter();
+  }
+  // Resolves at the next key frame, when the hub stops, or after `ms`.
+  nextKey(ms) {
+    if (this.stopped) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); this.keyWaiters.delete(done); resolve(); };
+      const timer = setTimeout(done, Math.max(0, ms));
+      this.keyWaiters.add(done);
+    });
+  }
+
+  // A key frame the phone made after this call, so a picture of the screen no older than the call.
+  // Callers that arrive before the request goes out share it; one that arrives later gets the next.
+  // `signal` ends only its caller's wait.
+  async freshKeyFrame({ signal } = {}) {
+    signal?.throwIfAborted();
+    if (!this.nextFresh) {
+      const previous = this.currentFresh;
+      // Outside the calling tool's operation: its cancellation must not fail the others' wait.
+      const fresh = this.nextFresh = this.currentFresh = work.run(undefined, async () => {
+        try {
+          await previous;
+          return await this.askFreshKeyFrame(() => { if (this.nextFresh === fresh) this.nextFresh = undefined; });
+        } finally {
+          if (this.nextFresh === fresh) this.nextFresh = undefined;
+          if (this.currentFresh === fresh) this.currentFresh = undefined;
+        }
+      });
+      fresh.catch(() => {});
+    }
+    const fresh = this.nextFresh;
+    if (!signal) return fresh;
+    let onAbort;
+    try { return await Promise.race([fresh, new Promise((_, reject) => { onAbort = () => reject(signal.reason); signal.addEventListener('abort', onAbort, { once: true }); })]); }
+    finally { signal.removeEventListener('abort', onAbort); }
+  }
+
+  async askFreshKeyFrame(asking) {
+    const now = () => performance.now(), started = now();
+    const check = () => {
+      if (this.stopped) throw new Error('The screen stream ended.');
+      if (this.sourceError()) throw new Error(this.sourceError());
+      if (now() - started >= FRESH_TOTAL_MS) throw new Error('The iPhone\'s screen video did not answer in time.');
+    };
+    // The answer to an earlier request (a viewer's, an encoder's) may show the screen from before this
+    // call: it is waited for first, or given up on.
+    for (;;) {
+      check();
+      const unanswered = !(this.key?.at >= this.askedAt);
+      const at = unanswered ? this.askedAt + KEYFRAME_ANSWER_MS
+        : Math.max(this.askedAt, this.key.late > KEYFRAME_INTERVAL_MS * 0.9 ? this.key.at : -Infinity) + FRESH_SPACING_MS;
+      if (now() >= at) break;
+      await this.nextKey(at - now());
+    }
+    asking();
+    let taken;
+    for (;;) {
+      check();
+      // Taken before the request: its answer comes on another socket and can overtake the helper's reply.
+      const seq = this.localSeq;
+      let reply;
+      const request = this.sendKeyframe().then(value => { reply = value; }, error => { reply = { error }; });
+      let timer;
+      await Promise.race([request, new Promise(resolve => { timer = setTimeout(resolve, FRESH_TOTAL_MS - (now() - started)); })]);
+      clearTimeout(timer);
+      check();
+      if (reply?.error) throw reply.error;
+      taken ??= now();
+      const until = Math.min(now() + KEYFRAME_ANSWER_MS, taken + FRESH_ANSWER_MS);
+      while (now() < until && !this.stopped) {
+        if (this.key?.seq > seq) return this.key;
+        await this.nextKey(until - now());
+      }
+      if (this.key?.seq > seq) return this.key;
+      check();
+      if (now() - taken >= FRESH_ANSWER_MS) throw new Error('The iPhone did not send a current picture of its screen in time.');
+    }
   }
 
   // Ends encoders no viewer reads any more.
@@ -309,6 +406,7 @@ class ScreenHub {
 
   stop() {
     this.stopped = true; clearTimeout(this.retryTimer); clearTimeout(this.chainKeyframeTimer); clearTimeout(this.keyframeAnswer); this.clearDown();
+    for (const waiter of [...this.keyWaiters]) waiter();
     this.startup?.controller.abort(new DOMException('The screen stream ended', 'AbortError'));
     this.subscription?.close(); this.subscription = undefined;
     for (const transcoder of this.transcoders.values()) transcoder.close();
@@ -383,6 +481,7 @@ class Viewer {
   close(ended) {
     if (this.closed) return;
     this.closed = true; this.ended = ended;
+    this.onClose?.(ended);
     if (ended) this.screens.remember(this.id, ended);
     const rtc = this.rtc;
     if (ended && rtc?.notify) {
@@ -418,7 +517,9 @@ export class Screens {
   // disconnect_device ended opens again only with reconnect (the person asked for it), or once a
   // tool call that started after the disconnect has used the device (one already running, or the
   // batch the disconnect was part of, does not count).
-  async open(target, { codecs = CODECS, signal, reconnect = false } = {}) {
+  // held: a viewer that reads nothing and keeps the stream until it is closed (screenshots.mjs):
+  // neither its lease nor the panels' idle pause ends it, and it takes no panel's place.
+  async open(target, { codecs = CODECS, signal, reconnect = false, held = false } = {}) {
     const disconnected = this.disconnected.get(target.id);
     if (disconnected && !reconnect && (this.deps.started?.(target.id) ?? 0) <= disconnected.at) throw Object.assign(new Error(disconnected.message), { reason: disconnected.reason });
     this.disconnected.delete(target.id);
@@ -434,10 +535,10 @@ export class Screens {
     if (!codec) throw new Error(`None of the codecs ${codecs.join(', ')} can be served here${served.length < CODECS.length ? ` (this computer's ffmpeg serves ${served.join(' and ')}: H.264 needs ffmpeg with libx264, JPEG ffmpeg with mjpeg)` : ''}.`);
     let hub = this.hubs.get(target.id);
     // Each viewer holds reads, credit and possibly a WebRTC peer; an unrenewed one goes in 10 s.
-    if (hub && hub.viewers.size >= MAX_VIEWERS) throw new Error(`${target.id} already has ${MAX_VIEWERS} screen viewers. Close a screen panel first.`);
+    if (!held && hub && [...hub.viewers].filter(viewer => !viewer.held).length >= MAX_VIEWERS) throw new Error(`${target.id} already has ${MAX_VIEWERS} screen viewers. Close a screen panel first.`);
     if (!hub) { hub = new ScreenHub(target, this.deps); this.hubs.set(target.id, hub); }
     const viewer = new Viewer(this, hub, codec);
-    viewer.openedAt = performance.now();
+    viewer.openedAt = performance.now(); viewer.held = held;
     hub.viewers.add(viewer); this.viewers.set(viewer.id, viewer);
     this.sweep();
     // A cold start can take longer than the lease (the helper may open a tunnel and the media
@@ -487,7 +588,7 @@ export class Screens {
     this.sweeper = setInterval(() => {
       const now = performance.now(), idleMs = idleMinutes() * 60000;
       for (const viewer of [...this.viewers.values()]) {
-        if (viewer.opening) continue;
+        if (viewer.opening || viewer.held) continue;
         if (now >= viewer.expires) { viewer.close(); continue; }
         const active = Math.max(viewer.openedAt, viewer.inputAt ?? 0, this.deps.activity?.(viewer.device) ?? 0);
         if (idleMs && now - active >= idleMs) viewer.close({ reason: 'idle', message: `The screen was paused after ${idleMinutes()} minutes without activity, which frees the iPhone's camera and microphone. Resume to show it again.` });
