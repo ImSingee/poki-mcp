@@ -38,11 +38,11 @@ export function invalidStep(command, { step = true } = {}) {
   return `Invalid arguments for ${command.tool}: ${issues}. It accepts: ${Object.keys(schema.shape ?? {}).join(', ')}.`;
 }
 
-function advice(reason, failedStep) {
+function advice(reason, failedStep, tool) {
   const earlier = failedStep > 1 ? `Steps 1-${failedStep - 1} already ran; do not repeat them.` : 'No earlier step ran.';
   if (reason === 'error') return `${earlier} Fix the failed step, then send only remaining_steps.`;
   if (reason === 'unknown') return `${earlier} Step ${failedStep} may have been delivered, so check the screen before resending it.`;
-  if (reason === 'no_change') return `${failedStep > 1 ? `Steps 1-${failedStep - 1} already ran; do not repeat them. ` : ''}Step ${failedStep} was sent, and no change was observed after it (same elements, text, values, state and positions). That is not proof it failed, but the steps after it were written for the screen it should produce, so they did not run. Check screen: if it already shows that screen, send only remaining_steps; if not, send step ${failedStep} again followed by remaining_steps. stop_on_error=false runs a batch through such taps.`;
+  if (reason === 'no_change') return `${failedStep > 1 ? `Steps 1-${failedStep - 1} already ran; do not repeat them. ` : ''}Step ${failedStep} was sent, and no change was observed after it (same elements, text, values, state and positions). That is not proof it failed, but the steps after it were written for the screen it should produce, so they did not run. Check screen: if it already shows that screen, send only remaining_steps; if not, ${tool === 'go_back' ? `follow the instruction in step ${failedStep}'s result, then send remaining_steps` : `send step ${failedStep} again followed by remaining_steps`}. stop_on_error=false runs a batch through such taps.`;
   return `${earlier} Work stopped (${reason}); check the screen before continuing.`;
 }
 
@@ -124,7 +124,7 @@ export async function runBatch(ctx, args) {
         }
       }
     }
-    else if (unchanged) Object.assign(summary, { unchanged_step: unchanged, remaining_steps: commands.slice(ran), next: advice(stopReason, ran) });
+    else if (unchanged) Object.assign(summary, { unchanged_step: unchanged, remaining_steps: commands.slice(ran), next: advice(stopReason, ran, unchanged.tool) });
     else Object.assign(summary, { remaining_steps: commands.slice(ran), next: advice(stopReason, ran + 1) });
   }
   if (summary.readback_error && stopReason) {

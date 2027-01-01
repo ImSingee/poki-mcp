@@ -913,7 +913,7 @@
     },
     {
       "name": "go_back",
-      "description": "Tap a uniquely identified back control when available, otherwise swipe from the left edge. The application decides whether navigation occurs.",
+      "description": "Swipe from the screen edge to go back: the left edge, or the right edge when a right-to-left layout puts the back button there. It never taps the back button, where a notification banner could take the tap. Some pages ignore the swipe; the reply then says no change was observed and where the back control is.",
       "inputSchema": {
         "type": "object",
         "properties": {
