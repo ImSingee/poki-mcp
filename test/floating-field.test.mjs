@@ -28,6 +28,8 @@ test('a form row and the bar\'s own controls keep their centre', () => {
   assert.deepEqual(clearPoint(form, [form, { ...field, depth: 4 }], size), { x: 220, y: 906 });
   const dictate = { role: 'Button', label: 'Dictate', frame: { x: 379, y: 893, width: 18, height: 22 } };
   assert.deepEqual(clearPoint(dictate, [field, dictate], size), { x: 388, y: 904 });
+  const hiddenLabel = { role: 'StaticText', label: 'General', frame: { x: 60, y: 894, width: 60, height: 20 } };
+  assert.equal(clearPoint(hiddenLabel, [hiddenLabel, field], size), undefined, 'a label of a row under the bar is not its control');
   assert.deepEqual(clearPoint(field, [field], size), { x: 220, y: 904 });
 });
 
@@ -57,4 +59,11 @@ test('scroll_to scrolls a hidden row clear, and still finds it at the end of the
   const result = await f.call('scroll_to', { text: 'General' });
   assert.notEqual(result.isError, true, result.content[0].text);
   assert.deepEqual((await sent(f)).map(e => e.op), ['drag']);
+});
+
+test('scroll_to goes on while a hidden row still moves, even when the same labels stay on screen', async t => {
+  const f = await fixture(t);
+  await f.set({ elements: [row(155), bar], afterInput: { elements: [row(150), bar] } });
+  await f.call('scroll_to', { text: 'General' });
+  assert.deepEqual((await sent(f)).map(e => e.op), ['drag', 'drag']);
 });

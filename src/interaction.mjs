@@ -64,8 +64,9 @@ export function clearPoint(element, elements, size) {
     return e !== element && visible(e) && isTextInput(e) && f.height <= 60 && f.width >= size.width * .6 &&
       f.y + f.height >= size.height * .9 && f.y + f.height <= size.height &&
       middle.x >= f.x && middle.x <= f.x + f.width && middle.y > f.y - barReach && middle.y <= f.y + f.height &&
-      // A form row holds its own field, and the bar holds its own buttons.
-      !inside(e, element, elements) && !(box.y >= f.y && box.y + box.height <= f.y + f.height);
+      // A form row holds its own field, and the bar holds its own buttons. Those are listed after the
+      // field; a label of a row beneath it can be as small, but the list comes before the bar.
+      !inside(e, element, elements) && !(elements.indexOf(element) > elements.indexOf(e) && box.y >= f.y && box.y + box.height <= f.y + f.height);
   });
   if (!bar) return middle;
   const field = bar.frame ?? bar, clear = field.y - barReach - box.y;
@@ -481,7 +482,7 @@ export async function interaction(ctx, name, args) {
       return { ...result, ...(box ? { container: args.container } : {}), ...(args.pages ? { pages: args.pages } : {}) };
     }
     case 'scroll_to': {
-      let previous, first;
+      let previous, previousSpot, first;
       const maximum = Math.min(args.max_scrolls ?? args.max_swipes ?? 10, 50);
       // Sideways lists page and snap: a short drag may not move them, and a fling skips items.
       const pages = ['left', 'right'].includes(args.direction) ? 1 : undefined;
@@ -494,7 +495,10 @@ export async function interaction(ctx, name, args) {
         const found = () => ({ found: true, scrolls: count, elements: matches, source: result.source, ...(count ? { moved: whatMoved(first, result.elements) } : {}) });
         if (matches.length && !covered) return found();
         const signature = JSON.stringify(result.elements.filter(visible).flatMap(e => [e.label, e.text, e.value].filter(t => typeof t === 'string')));
-        const unchanged = signature === previous;
+        // A short scroll can move a covered row while the same labels stay on screen.
+        const spot = covered ? place(matches[0]) : undefined;
+        const unchanged = signature === previous && spot === previousSpot;
+        previousSpot = spot;
         if (covered && (count === maximum || unchanged)) return found();
         if (count === maximum || unchanged) throw new Error(`Text ${JSON.stringify(args.text)} was not found after ${count} scrolls${unchanged ? '; visible content stopped changing' : ''}.`);
         previous = signature;
