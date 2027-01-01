@@ -54,7 +54,7 @@ const inside = (child, parent, elements) => {
 // beneath it with their whole frame; a phone does not even mark the hidden ones. The bar also takes
 // touches above the field's own frame: on an iPhone simulator with iOS 27 Settings, a field reported
 // at y 890 swallowed every tap from y 865. So a touch on a row aims at the part that stays clear.
-// Returns the point, or undefined when the row's centre is under the field and no part is clear.
+// Returns the point, or undefined when the row runs under the field and no part of it is clear.
 const barReach = 26, clearEnough = 8;
 export function clearPoint(element, elements, size) {
   const box = element.frame ?? element, middle = center(element);
@@ -70,7 +70,9 @@ export function clearPoint(element, elements, size) {
   if (!bar) return middle;
   const field = bar.frame ?? bar, clear = field.y - barReach - box.y;
   if (clear >= clearEnough) return { x: middle.x, y: box.y + clear / 2 };
-  return middle.y >= field.y ? undefined : middle;
+  // A row running under the field has nowhere to take a touch. A control that ends above it may be
+  // drawn over the strip, such as a suggestion above a message field, so it is still tapped.
+  return box.y + box.height > field.y ? undefined : middle;
 }
 const isTextInput = element => /^(?:AX|XCUIElementType)?(?:Secure)?(?:TextField|TextArea|TextView|SearchField)$/i.test(element.type ?? element.role ?? '');
 

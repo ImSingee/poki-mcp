@@ -15,6 +15,9 @@ test('a row is touched where the floating search field does not take the tap', (
   const partly = aim(rowAt(844));
   assert.ok(partly.y > 844 && partly.y < 865, `y ${partly.y} is on the row and above the bar's reach`);
   assert.equal(aim(rowAt(880)), undefined, 'a covered row has no point to touch');
+  assert.equal(aim(rowAt(862)), undefined, 'a centre at y 888 is above the field but still takes no touch');
+  const chip = { role: 'Button', label: 'Yes', frame: { x: 40, y: 862, width: 60, height: 24 } };
+  assert.deepEqual(aim(chip), { x: 70, y: 874 }, 'a control that ends above the field is still tapped');
   assert.deepEqual(aim(rowAt(844), []), { x: 220, y: 870 }, 'without a bar nothing moves');
   const simulator = { ...field, role: undefined, type: 'TextField' };
   assert.ok(aim(rowAt(844), [simulator]).y < 865, 'a simulator reports the search field as a text field');
