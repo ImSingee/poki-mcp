@@ -207,6 +207,19 @@ export function whatMoved(before, after) {
   };
 }
 
+// The one back control on screen, and the screen edge its page is swiped back from. iOS marks the
+// navigation back button with its own trait bit (1 << 27) whatever its label, which is the previous
+// page's title. The traits value passes 2^32, so the bit is tested by division rather than a 32-bit
+// bitwise operator. A right-to-left layout mirrors both the button and the gesture; a button near the
+// middle belongs to a column of a split view, which is not mirrored.
+export function backControl(elements, width) {
+  const shown = elements.filter(visible), middle = e => center(e).x;
+  const traited = shown.filter(e => Math.floor(Number(e.traits ?? 0) / 2 ** 27) % 2 === 1);
+  const found = traited.length ? traited : shown.filter(e => /^(back|返回|上一页|上一頁)$/i.test(e.label ?? e.text ?? '') && middle(e) < width / 2);
+  if (found.length !== 1) return undefined;
+  return { label: found[0].label ?? found[0].text ?? null, ...center(found[0]), edge: traited.length && middle(found[0]) > width * .75 ? 'right' : 'left' };
+}
+
 const describeElement = element => {
   const value = typeof element.value === 'string' && element.value !== element.placeholder ? element.value : undefined;
   const label = element.label ?? element.text;
@@ -640,15 +653,11 @@ export async function interaction(ctx, name, args) {
       const f = await frame();
       await ctx.settle();
       const { elements } = await readStructure(ctx, 0, { current: true, settled: true });
-      // iOS marks the navigation back button with its own trait bit (1 << 27) whatever its label —
-      // the label is the previous page's title, so the text match below never sees it. The traits
-      // value passes 2^32, so the bit is tested by division rather than a 32-bit bitwise operator.
-      const backBit = e => Math.floor(Number(e.traits ?? 0) / 2 ** 27) % 2 === 1;
-      const traited = elements.filter(e => visible(e) && backBit(e) && (e.frame?.x ?? e.x) < f.width / 2);
-      if (traited.length === 1) return ctx.input({ op: 'tap', ...center(traited[0]), duration_ms: 50 });
-      const back = elements.filter(e => /^(back|返回|上一页|上一頁)$/i.test(e.label ?? e.text ?? '') && (e.frame?.x ?? e.x) < f.width / 2);
-      if (back.length === 1) return ctx.input({ op: 'tap', ...center(back[0]), duration_ms: 50 });
-      return ctx.input({ op: 'drag', x1: 1, y1: f.height / 2, x2: f.width * .8, y2: f.height / 2, duration_ms: 400, hold_ms: 0 });
+      // Never a tap on the back button: a notification banner that drops over it after this read
+      // would take the tap and open its app. The swipe runs at mid-height, below any banner.
+      const fromRight = backControl(elements, f.width)?.edge === 'right';
+      const [x1, x2] = fromRight ? [f.width - 2, f.width * .2] : [1, f.width * .8];
+      return ctx.input({ op: 'drag', x1, y1: f.height / 2, x2, y2: f.height / 2, duration_ms: 400, hold_ms: 0 });
     }
     case 'handle_alert': {
       if (!args.button && !['accept', 'dismiss'].includes(args.action)) throw new Error('Provide action=accept/dismiss or button.');

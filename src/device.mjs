@@ -19,7 +19,7 @@ import { runPasscodeTool } from './passcode-tools.mjs';
 import { screens } from './stream/hub.mjs';
 import { streamScreenshots, sameScreen } from './stream/screenshots.mjs';
 import { platformTool, inventorySimulators, simulatorModels, readSettings, closePlatform } from './platform.mjs';
-import { interaction, promptWarning, readScreen, describeScreen, screenChanged, whatMoved, justReadMs, confirmAfterMs, launchWithinMs, launchPollMs } from './interaction.mjs';
+import { interaction, promptWarning, readScreen, describeScreen, screenChanged, whatMoved, backControl, justReadMs, confirmAfterMs, launchWithinMs, launchPollMs } from './interaction.mjs';
 import { approvalMode, approvalNames, approvalRecord, askApproval, currentApproval } from './approval.mjs';
 import { simulatorRequest } from './simulator.mjs';
 import { prepareRecordingInput, resumeRecordings } from './recording.mjs';
@@ -47,6 +47,10 @@ const touchesControl = new Set(['tap', 'double_tap', 'long_press', 'tap_text', '
 // written for one screen, so the steps between them are not held back to read it.
 const geometricTouches = new Set(['tap', 'double_tap', 'long_press', 'swipe', 'drag', 'scroll', 'pinch']);
 const unchangedAdvice = 'The touch was sent, and no change was observed after it: accessibility reports the same elements, text, values, state (selected, enabled, focused) and positions. That is not proof it failed: its effect may be one accessibility does not report, such as a redrawn image or canvas, or may not have appeared yet. Nothing else was done. If a change was expected, check that the target is not covered or still loading before sending it again.';
+// go_back never taps the back button by itself, so the reply names it and what to check first.
+const backUnchangedAdvice = control => `The screen edge was swiped, and no change was observed after it: this page may not support the back gesture (a sheet, a full-screen player, or an app that turns it off). Nothing was tapped. ${control
+  ? `A back control${control.label ? ` labelled ${JSON.stringify(control.label)}` : ''} is at x ${Math.round(control.x)}, y ${Math.round(control.y)}. Take a screenshot first: if a notification banner covers that place, wait until it is gone, because a tap there would open the notification. Then tap the control.`
+  : 'Look at the screen for a control that closes this page, such as Close, Cancel or Done. If a notification banner covers it, wait until the banner is gone before tapping.'}`;
 const onScreen = ({ width, height }) => element => {
   const box = element.frame ?? element;
   return box.x < width && box.y < height && box.x + box.width > 0 && box.y + box.height > 0;
@@ -379,10 +383,12 @@ export class DeviceContext {
   // A batch compares a touch with the screen before it only when that can hold back a later step:
   // with stop_on_error off nothing is held back, and a next step aimed by coordinates is written
   // for the same screen. The batch still ends with one read of the screen.
-  checksStep() {
+  // go_back is always for another screen, and its swipe does nothing on some pages, so coordinates
+  // after it are held back too.
+  checksStep(name) {
     if (!this.inBatch) return true;
     const { next, stopOnError } = this.batchStep ?? {};
-    return stopOnError !== false && !geometricTouches.has(next?.tool);
+    return stopOnError !== false && (name === 'go_back' || !geometricTouches.has(next?.tool));
   }
   observationBudget(target) {
     const cost = this.readCosts.get(target.id);
@@ -657,7 +663,7 @@ export class DeviceContext {
           if (name === 'enter_passcode' && !await hasPasscode(this.id)) throw new Error(noPasscodeMessage);
           const verify = args.verify !== false;
           // A batch step that asks for verification (verify: true) is compared even when checksStep would skip it.
-          const looks = verify && reportsScreen.has(name) && !this.inBatch, touches = verify && touchesControl.has(name) && (args.verify === true || this.checksStep());
+          const looks = verify && reportsScreen.has(name) && !this.inBatch, touches = verify && touchesControl.has(name) && (args.verify === true || this.checksStep(name));
           this.beforeInput = undefined; this.expectsForeground = false;
           // The AX-only binding is valid only when this same call has just
           // performed a fresh root-verified AX read. Unverified or first-step
@@ -686,7 +692,7 @@ export class DeviceContext {
           if (result.screen_change === undefined && result.screen_change_verified === false && !this.inBatch) result = { ...result, screen_change: 'unknown' };
           if (!verify) result = { ...result, verified: false };
           const unchanged = touches && result.screen_change === 'unchanged' && !result.stopped;
-          if (unchanged) result = { ...result, instruction: unchangedAdvice };
+          if (unchanged) result = { ...result, instruction: name === 'go_back' ? backUnchangedAdvice(backControl(sentTo.elements, this.size?.width ?? Infinity)) : unchangedAdvice };
           // The input layers always answer false here. Only a touch is compared inside a batch; the batch ends with the screen.
           if (this.inBatch && result.screen_change_verified === false) { const { screen_change_verified, ...rest } = result; result = rest; }
           // The user's answer is the result: a confirmed question is a success, and an unanswered one an ordinary failure for stop_on_error to decide.

@@ -50,6 +50,10 @@ Basis: tapping `Add Row` then `fill` with `submit: true` in one batch, in a list
 
 Basis: a tap that gave the edit to the next row, 3 of 3; a list that kept moving, 3 of 3; coordinates with no field under them while another row was being edited, 1 of 1. Every row kept its text and Return was not sent.
 
+## Going back
+
+Use `go_back` rather than tapping the back button at the top of the screen: a notification banner can drop over that button and take the tap. `go_back` swipes from the screen edge. When its reply says `screen_change: "unchanged"`, the page does not support the swipe: follow its `instruction`, and take a screenshot before tapping anything near the top.
+
 ## Paste permission
 
 `fill` answers the system paste prompt itself: it taps Allow Paste, reads the text back, then sends Return. The receipt says `paste_permission_answered: true`, and no `handle_alert` call is needed.

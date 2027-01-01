@@ -22,7 +22,7 @@ test('a single-target tool reads the screen once before its input, and its read-
   const backButton = { role: 'Button', label: '设置', traits: 8724152321, frame: { x: 20, y: 62, width: 44, height: 44 } };
   await f.set({ elements: [backButton] });
   const back = await reads(f, async () => (await fresh(f))('go_back'));
-  assert.deepEqual([back.before, back.ops.filter(op => inputs.has(op))], [1, ['tap']], JSON.stringify(back.ops));
+  assert.deepEqual([back.before, back.ops.filter(op => inputs.has(op))], [1, ['drag']], JSON.stringify(back.ops));
 
   await f.set({});
   const tapText = await reads(f, async () => (await fresh(f))('tap_text', { text: 'First' }));
