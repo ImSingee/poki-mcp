@@ -21,7 +21,7 @@ const { work } = await import('../src/work.mjs');
 
 const until = async (predicate, ms = 5000) => { const end = Date.now() + ms; while (!predicate()) { if (Date.now() > end) throw new Error('Timed out'); await delay(5); } };
 const frames = sampleFrames(), keys = frames.filter(frame => frame.key);
-const size = { width: 60, height: 130 };
+const size = { width: 60, height: 130, pixels: { width: 180, height: 390 } };
 
 // A stream whose phone answers key frame requests, with the key frame `answer()` picks.
 function phone({ answers = true, reset = false } = {}) {
@@ -84,7 +84,7 @@ test('the mode is refused, and its stream closed, when the phone never answers o
   }
   const other = phone();
   t.after(() => other.screens.closeAll());
-  await assert.rejects(other.shots.start(target, { measure: async () => ({ width: 100, height: 130 }) }), /does not match/);
+  await assert.rejects(other.shots.start(target, { measure: async () => ({ width: 100, height: 130, pixels: { width: 300, height: 390 } }) }), /does not match/);
   assert.equal(other.screens.active, 0);
 });
 
@@ -139,14 +139,14 @@ test('a rotated screen whose video is not rotated is measured through the screen
   const shot = await p.shots.capture(target.id, { measure });
   assert.deepEqual([shot.width, shot.height], [60, 130]);
   p.shots.noteOrientation(target.id, true);
-  const landscape = { width: 130, height: 60 };
+  const landscape = { width: 130, height: 60, pixels: { width: 390, height: 180 } };
   assert.deepEqual((await p.shots.capture(target.id, { measure: async () => landscape })).frame, landscape);
   assert.deepEqual((await p.shots.capture(target.id, { measure: async () => size })).frame, size);
   assert.ok((await p.shots.capture(target.id, { measure })).png, 'turned back, the video is used again');
 });
 
 test('turned on while the app is landscape and its video is not, the first screenshot already has the screen\'s shape', { timeout: 20000 }, async t => {
-  const p = phone(), landscape = { width: 130, height: 60 };
+  const p = phone(), landscape = { width: 130, height: 60, pixels: { width: 390, height: 180 } };
   t.after(() => p.screens.closeAll());
   await p.shots.start(target, { measure: async () => landscape });
   assert.deepEqual((await p.shots.capture(target.id, { measure: async () => landscape })).frame, landscape);
@@ -158,6 +158,26 @@ test('a key frame that arrives before the helper confirms the request is taken',
   t.after(() => p.screens.closeAll());
   await p.shots.start(target, { measure });
   assert.equal(p.native.keyframes.length, 1, 'the answer was missed and asked for again');
+});
+
+// Measured on an iPhone: a 1320 x 2868 screen in a 1328 x 2896 video, black at the right and the bottom.
+test('the black border around the screen in the video is cut off, so points do not shift', { timeout: 20000 }, async t => {
+  const video = { width: 188, height: 418 }, screen = size.pixels, bright = { border: 0 };
+  const pixels = () => { const out = Buffer.alloc(video.width * video.height * 3, bright.border); for (let y = 0; y < screen.height; y++) for (let x = 0; x < screen.width; x++) out.fill(x >= screen.width - 9 && y >= screen.height - 9 ? 255 : 90, (y * video.width + x) * 3, (y * video.width + x + 1) * 3); return out; };
+  const p = phone();
+  p.shots.decode = async () => ({ pixels: pixels(), ...video });
+  t.after(() => p.screens.closeAll());
+  await p.shots.start(target, { measure });
+  const shot = await p.shots.capture(target.id, { measure });
+  const { data, info } = await sharp(shot.png).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [screen.width, screen.height]);
+  assert.equal(data.at(-1), 255, 'the corner of the screen is not the corner of the picture');
+  // A border with a picture in it is no border: the two do not line up.
+  bright.border = 200;
+  const other = phone();
+  other.shots.decode = p.shots.decode;
+  t.after(() => other.screens.closeAll());
+  await assert.rejects(other.shots.start(target, { measure }), /does not match/);
 });
 
 test('the same screen encoded twice compares equal, and a small change does not', async () => {

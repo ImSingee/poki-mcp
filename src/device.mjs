@@ -234,7 +234,7 @@ export class DeviceContext {
       const original = await readFile(path), meta = await sharp(original).metadata();
       const scale = await this.scale(target);
       const width = Math.round(meta.width / scale), height = Math.round(meta.height / scale);
-      return { original, width, height, scale };
+      return { original, width, height, scale, pixels: { width: meta.width, height: meta.height } };
     } finally { await unlink(path).catch(() => {}); }
   }
   async viewport() {

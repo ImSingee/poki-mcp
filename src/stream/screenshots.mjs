@@ -17,8 +17,12 @@ export const DEFAULT_MINUTES = 60, MAX_MINUTES = 240;
 // instead of each waiting for the same timeout.
 export const RETRY_AFTER_MS = 30_000;
 const DECODE_TIMEOUT_MS = 10_000;
-// How far the video's shape may be from the screen's (encoders round sizes to even numbers).
-const ASPECT_TOLERANCE = 0.02;
+// An iPhone's video can be larger than its screen: the picture is at the top left and the encoder fills
+// the rest with black (measured: a 1320 x 2868 screen in a 1328 x 2896 video). Scaled as a whole it would
+// move every point, so that border is cut off. At most this many pixels, no brighter than this.
+const MAX_BORDER = 64, BORDER_BRIGHTNESS = 24;
+// A video of another scale may differ from the screen's proportions by this many pixels of rounding.
+const ROUNDING = 2;
 
 // One HEVC key frame (Annex-B, parameter sets included) as raw RGB.
 export function decodeKeyFrame({ config, data }, { spawn = spawnProcess } = {}) {
@@ -72,7 +76,7 @@ export class StreamScreenshots {
   }
 
   // Turns the mode on, or gives a running one a new deadline. `measure()` takes one screenshot
-  // through the screenshot service and resolves its size in points, which coordinates go by. Rejects,
+  // through the screenshot service and resolves its size in points and `pixels`, which coordinates go by. Rejects,
   // with nothing left open, unless the phone answers a key frame request and its picture fits.
   async start(target, { minutes = DEFAULT_MINUTES, measure, signal }) {
     const running = this.modes.get(target.id);
@@ -86,7 +90,7 @@ export class StreamScreenshots {
       const picture = await this.picture(key);
       mode.size = await measure();
       mode.landscape = mode.size.width > mode.size.height;
-      if (!this.fits(mode, picture)) throw new Error(`The screen video is ${picture.width} × ${picture.height} pixels, which does not match the screen's ${mode.size.width} × ${mode.size.height} points.`);
+      if (!this.shown(mode, picture)) throw new Error(`The screen video is ${picture.width} × ${picture.height} pixels, which does not match the screen's ${mode.size.width} × ${mode.size.height} points.`);
       mode.shape = `${picture.width}x${picture.height}`;
       signal?.throwIfAborted();
       if (viewer.closed) throw new Error(viewer.ended?.message ?? 'The screen stream ended.');
@@ -124,9 +128,19 @@ export class StreamScreenshots {
   // Decoded once per key frame, however many callers share it.
   picture(key) { return key.picture ??= this.decode(key); }
 
-  fits(mode, { width, height }) {
-    const long = Math.max(mode.size.width, mode.size.height), short = Math.min(mode.size.width, mode.size.height);
-    return Math.abs(Math.max(width, height) / Math.min(width, height) / (long / short) - 1) <= ASPECT_TOLERANCE;
+  // The part of the picture that shows the screen, from its top left corner: { width, height } in
+  // pixels, or undefined when it cannot be told.
+  shown(mode, { pixels, width, height }) {
+    const { width: w, height: h } = mode.size.pixels, turned = (w > h) !== (width > height);
+    const screen = turned ? { width: h, height: w } : { width: w, height: h };
+    const right = width - screen.width, below = height - screen.height;
+    if (right >= 0 && below >= 0 && right <= MAX_BORDER && below <= MAX_BORDER) {
+      for (let y = 0; y < height; y++) {
+        for (let at = (y * width + (y < screen.height ? screen.width : 0)) * 3, end = (y + 1) * width * 3; at < end; at++) if (pixels[at] > BORDER_BRIGHTNESS) return undefined;
+      }
+      return screen;
+    }
+    return Math.abs(width * screen.height / screen.width - height) <= ROUNDING ? { width, height } : undefined;
   }
 
   // What accessibility says about the interface: landscape, portrait, or undefined when unclear. The
@@ -156,7 +170,7 @@ export class StreamScreenshots {
       const size = await measure();
       const sideways = (size.width > size.height) !== (picture.width > picture.height);
       mode.size = size; mode.landscape = size.width > size.height;
-      if (!sideways && this.fits(mode, picture)) mode.shape = shape;
+      if (!sideways && this.shown(mode, picture)) mode.shape = shape;
       return { fallback: 'The screen video changed size, so the screen was measured again.', frame: size };
     }
     const landscape = picture.width > picture.height;
@@ -167,7 +181,9 @@ export class StreamScreenshots {
       return { fallback: 'The screen is rotated and its video is not.', frame: size };
     }
     const long = Math.max(mode.size.width, mode.size.height), short = Math.min(mode.size.width, mode.size.height);
-    const png = await sharp(picture.pixels, { raw: { width: picture.width, height: picture.height, channels: 3 } }).png({ compressionLevel: 3 }).toBuffer();
+    const part = this.shown(mode, picture);
+    if (!part) return { fallback: 'The screen video does not line up with the screen.' };
+    const png = await sharp(picture.pixels, { raw: { width: picture.width, height: picture.height, channels: 3 } }).extract({ left: 0, top: 0, ...part }).png({ compressionLevel: 3 }).toBuffer();
     return { png, width: landscape ? long : short, height: landscape ? short : long };
   }
 }
