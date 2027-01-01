@@ -663,6 +663,8 @@ struct DialFailure {
     attempts: String,
     /// Some attempt failed with EHOSTUNREACH ("No route to host").
     host_unreachable: bool,
+    /// Some address answered that nothing listens on the port.
+    refused: bool,
 }
 
 /// One address either accepts or rejects TCP quickly on a LAN or tailnet. Without a bound here,
@@ -674,17 +676,20 @@ async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, DialFailu
     let failed = |attempts| DialFailure {
         attempts,
         host_unreachable: false,
+        refused: false,
     };
     let addresses = tokio::net::lookup_host((host, port))
         .await
         .map_err(|error| failed(format!("{host} did not resolve: {error}")))?;
     let mut attempts = Vec::new();
     let mut host_unreachable = false;
+    let mut refused = false;
     for address in addresses {
         match tokio::time::timeout(TCP_CONNECT, TcpStream::connect(address)).await {
             Ok(Ok(socket)) => return Ok(socket),
             Ok(Err(error)) => {
                 host_unreachable |= error.raw_os_error() == Some(libc::EHOSTUNREACH);
+                refused |= error.kind() == std::io::ErrorKind::ConnectionRefused;
                 attempts.push(format!("{}: {error}", endpoint(address)));
             }
             Err(_) => attempts.push(format!(
@@ -700,6 +705,7 @@ async fn dial(host: &str, port: u16) -> std::result::Result<TcpStream, DialFailu
     Err(DialFailure {
         attempts: attempts.join("; "),
         host_unreachable,
+        refused,
     })
 }
 
@@ -1292,7 +1298,8 @@ pub async fn serve(path: &str) -> Result<Value> {
 }
 
 pub async fn serve_socket(path: &str, socket_path: &str) -> Result<Value> {
-    serve_session(load(path)?, socket_path).await
+    let idle = idle_disconnect(std::env::var("POKI_DEVICE_IDLE_MINUTES").ok().as_deref());
+    serve_session(load(path)?, socket_path, idle).await
 }
 
 pub async fn serve_local(udid: &str, socket_path: &str) -> Result<Value> {
@@ -1313,9 +1320,54 @@ pub async fn serve_local(udid: &str, socket_path: &str) -> Result<Value> {
             stream: Streaming::default(),
         },
         socket_path,
+        None,
     )
     .await
 }
+
+/// How long a wireless iPhone stays connected with nobody using it: POKI_DEVICE_IDLE_MINUTES, 10
+/// when unset or invalid, None (never disconnect) for 0.
+fn idle_disconnect(minutes: Option<&str>) -> Option<Duration> {
+    let minutes = minutes
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| *value >= 0.0)
+        .unwrap_or(10.0);
+    if minutes == 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(minutes * 60.0).ok()
+}
+
+/// Resolves once nobody has watched the screen for `idle`, counted from this call: the helper waits
+/// here only between requests, so a request in progress is never idle time.
+/// A phone that answers but refuses new pairing connections (it left Wi-Fi and is reached over
+/// cellular) could not be connected again, so its tunnel is kept and it is asked again `idle` later.
+async fn unused(hub: Arc<VideoHub>, idle: Duration, endpoint: Option<(String, u16)>) {
+    let mut subscribers = hub.watch();
+    loop {
+        let watched = *subscribers.borrow_and_update() > 0;
+        tokio::select! {
+            biased;
+            changed = subscribers.changed() => {
+                if changed.is_err() {
+                    return std::future::pending().await;
+                }
+            }
+            () = tokio::time::sleep(idle), if !watched => {
+                let refused = match &endpoint {
+                    Some((host, port)) => dial(host, *port).await.is_err_and(|failure| failure.refused),
+                    None => false,
+                };
+                if !refused {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// How long a helper that removed its socket still accepts a client that found it just before.
+const LATE_CLIENT: Duration = Duration::from_millis(200);
 
 /// `media_subscribe`: opens the screen video and hands this connection to a task that streams
 /// frames on it (video.rs has the format), so the helper goes on serving other requests. The
@@ -1394,15 +1446,52 @@ async fn take_request(
     .await
 }
 
-async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value> {
+/// Serves the helper's socket until a `disconnect` request or, with `idle`, until the phone was not
+/// used for that long. Either way the pairing stays, and the next call starts a new helper.
+async fn serve_session(
+    mut session: Session,
+    socket_path: &str,
+    idle: Option<Duration>,
+) -> Result<Value> {
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::UnixListener::bind(socket_path)?;
     std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
     println!("{}", json!({"ready":true}));
     std::io::stdout().flush()?;
+    // Set once the phone went unused: the socket file is gone, so a new call starts another helper
+    // (which may already listen at the same path), and only clients already connected are served.
+    let mut leaving = false;
     loop {
-        let (socket, _) = with_media_deadline(&mut session, listener.accept()).await?;
+        let limit = if leaving { Some(LATE_CLIENT) } else { idle };
+        let endpoint = match &session.transport {
+            Transport::Remote(config) if session.connection.is_some() && !leaving => {
+                Some((config.host.clone(), config.port))
+            }
+            _ => None,
+        };
+        let hub = session.stream.hub.clone();
+        let next = async {
+            tokio::select! {
+                biased;
+                accepted = listener.accept() => Some(accepted),
+                () = async {
+                    match limit {
+                        Some(limit) => unused(hub, limit, endpoint).await,
+                        None => std::future::pending().await,
+                    }
+                } => None,
+            }
+        };
+        let (socket, _) = match with_media_deadline(&mut session, next).await {
+            Some(accepted) => accepted?,
+            None if leaving => break,
+            None => {
+                let _ = std::fs::remove_file(socket_path);
+                leaving = true;
+                continue;
+            }
+        };
         let Some((mut stream, line)) = take_request(&mut session, socket).await else {
             continue;
         };
@@ -1482,7 +1571,9 @@ async fn serve_session(mut session: Session, socket_path: &str) -> Result<Value>
     }
     session.stream.hub.close();
     let _ = session.close_media().await;
-    let _ = std::fs::remove_file(socket_path);
+    if !leaving {
+        let _ = std::fs::remove_file(socket_path);
+    }
     Ok(json!({"closed":true}))
 }
 
@@ -2587,7 +2678,7 @@ pub(super) mod tests {
             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         };
         let (result, ()) = tokio::try_join!(
-            Box::pin(serve_session(session, &socket_str)),
+            Box::pin(serve_session(session, &socket_str, None)),
             Box::pin(client)
         )
         .unwrap();
@@ -2813,7 +2904,7 @@ pub(super) mod tests {
         };
 
         let (result, ()) = tokio::try_join!(
-            Box::pin(serve_session(session, &socket_str)),
+            Box::pin(serve_session(session, &socket_str, None)),
             Box::pin(client)
         )
         .unwrap();
@@ -3334,7 +3425,7 @@ pub(super) mod tests {
         let (_, closed) = open(r#"{"op":"disconnect"}"#).await;
         assert_eq!(closed["disconnected"], true);
         };
-        let (served, ()) = tokio::join!(Box::pin(serve_session(session, &socket_str)), client);
+        let (served, ()) = tokio::join!(Box::pin(serve_session(session, &socket_str, None)), client);
         assert_eq!(served.unwrap()["closed"], true);
         PHONE.with(|slot| slot.borrow_mut().take());
         let _ = std::fs::remove_dir_all(&dir);
@@ -3485,10 +3576,12 @@ pub(super) mod tests {
         let unreachable = DialFailure {
             attempts: "[fe80::1%en0]:49152: No route to host (os error 65)".into(),
             host_unreachable: true,
+            refused: false,
         };
         let refused = DialFailure {
             attempts: "192.0.2.10:49152: Connection refused (os error 61)".into(),
             host_unreachable: false,
+            refused: false,
         };
         let before = |attempts: &str| format!("Remote pairing is unreachable ({attempts}). Keep the iPhone unlocked and check its configured address or Bonjour name; for Tailscale, keep both devices connected.");
         let mac = unreachable_message(&unreachable, true, 4242);
@@ -3507,6 +3600,145 @@ pub(super) mod tests {
         drop(listener);
         let failure = dial("127.0.0.1", port).await.err().expect("a closed port answered");
         assert!(!failure.host_unreachable, "{}", failure.attempts);
+        assert!(failure.refused, "{}", failure.attempts);
+    }
+
+    #[test]
+    fn the_idle_disconnect_defaults_to_ten_minutes_and_zero_turns_it_off() {
+        let minutes = |count: u64| Some(Duration::from_secs(count * 60));
+        assert_eq!(idle_disconnect(None), minutes(10));
+        assert_eq!(idle_disconnect(Some("30")), minutes(30));
+        assert_eq!(idle_disconnect(Some("0.5")), Some(Duration::from_secs(30)));
+        assert_eq!(idle_disconnect(Some("0")), None);
+        for invalid in ["", "-1", "soon", "NaN"] {
+            assert_eq!(idle_disconnect(Some(invalid)), minutes(10), "{invalid}");
+        }
+    }
+
+    /// A helper for a connected wireless phone whose pairing port is `port`.
+    fn wireless(port: u16) -> (Session, DuplexStream) {
+        let (connection, phone) = tunnel();
+        let session = Session {
+            transport: Transport::Remote(Config {
+                id: "fixture-phone".into(),
+                host: "127.0.0.1".into(),
+                port,
+                pairing_file: String::new(),
+            }),
+            control: None,
+            connection: Some(connection),
+            stream: Streaming::default(),
+        };
+        (session, phone)
+    }
+
+    async fn ask(socket_path: &std::path::Path, request: &str) -> Value {
+        let mut reader = BufReader::new(tokio::net::UnixStream::connect(socket_path).await.unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        reader.get_mut().write_all(format!("{request}\n").as_bytes()).await.unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    // Nobody used the phone for the idle time: the helper closes its tunnel and ends. Requests and a
+    // watched screen each start the time again, however long the screen is watched.
+    #[tokio::test]
+    async fn an_unused_wireless_phone_is_disconnected_but_not_while_it_is_used_or_watched() {
+        const IDLE: Duration = Duration::from_millis(600);
+        let pairing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (session, mut phone) = wireless(pairing.local_addr().unwrap().port());
+        // The watched screen's media opens at once, so its maintenance does not wait for the phone.
+        media_phone(Duration::ZERO);
+        let hub = session.stream.hub.clone();
+        let dir = socket_dir("idle");
+        let socket_path = dir.join("session.sock");
+        let socket_str = socket_path.to_str().unwrap().to_owned();
+        let client = async {
+            while !socket_path.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            for _ in 0..4 {
+                tokio::time::sleep(IDLE / 2).await;
+                assert_eq!(ask(&socket_path, r#"{"op":"connect"}"#).await["connected"], true);
+            }
+            let viewer = hub.subscribe();
+            tokio::time::sleep(IDLE * 3).await;
+            assert!(socket_path.exists(), "a watched phone was disconnected");
+            drop(viewer);
+            tokio::time::Instant::now()
+        };
+        let served = async {
+            let served = Box::pin(serve_session(session, &socket_str, Some(IDLE))).await;
+            (served, tokio::time::Instant::now())
+        };
+        let ((served, ended), unused_since) =
+            tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(served, client) })
+                .await
+                .expect("the unused phone stayed connected");
+        assert_eq!(served.unwrap()["closed"], true);
+        assert!(ended - unused_since >= IDLE, "disconnected after {:?}", ended - unused_since);
+        assert!(!socket_path.exists());
+        // The phone's end of the tunnel closes.
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), phone.read_to_end(&mut rest))
+            .await
+            .expect("the tunnel stayed open")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // On cellular, iOS refuses new pairing connections while the tunnel works: disconnecting would
+    // lose the phone until it is back on Wi-Fi.
+    #[tokio::test]
+    async fn an_unused_phone_that_refuses_new_connections_keeps_its_tunnel() {
+        const IDLE: Duration = Duration::from_millis(100);
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let (session, _phone) = wireless(port);
+        let dir = socket_dir("cellular");
+        let socket_path = dir.join("session.sock");
+        let socket_str = socket_path.to_str().unwrap().to_owned();
+        let client = async {
+            tokio::time::sleep(IDLE * 10).await;
+            assert_eq!(ask(&socket_path, r#"{"op":"connect"}"#).await["connected"], true);
+            assert_eq!(ask(&socket_path, r#"{"op":"disconnect"}"#).await["disconnected"], true);
+        };
+        let (served, ()) = tokio::join!(Box::pin(serve_session(session, &socket_str, Some(IDLE))), client);
+        assert_eq!(served.unwrap()["closed"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A call that connected just before the helper left is still served, and the helper that replaces
+    // this one at the same path keeps its socket.
+    #[tokio::test]
+    async fn a_leaving_helper_serves_a_late_client_and_leaves_its_successors_socket() {
+        const IDLE: Duration = Duration::from_millis(100);
+        let pairing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (session, _phone) = wireless(pairing.local_addr().unwrap().port());
+        let dir = socket_dir("leaving");
+        let socket_path = dir.join("session.sock");
+        let kept = dir.join("kept.sock");
+        let socket_str = socket_path.to_str().unwrap().to_owned();
+        let client = async {
+            while !socket_path.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // A second name for the socket reaches it after its own name is gone.
+            std::fs::hard_link(&socket_path, &kept).unwrap();
+            while socket_path.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let successor = tokio::net::UnixListener::bind(&socket_path).unwrap();
+            assert_eq!(ask(&kept, r#"{"op":"connect"}"#).await["connected"], true);
+            successor
+        };
+        let (served, _successor) = tokio::join!(Box::pin(serve_session(session, &socket_str, Some(IDLE))), client);
+        assert_eq!(served.unwrap()["closed"], true);
+        assert!(socket_path.exists(), "the old helper removed its successor's socket");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -96,6 +96,7 @@ Every device tool takes `device`; there is no selected device.
 
 **What you fix yourself (and when to ask before changing service state)**
 
+- **A wireless iPhone disconnects when unused.** After 10 minutes without a tool call or a live screen stream (`POKI_DEVICE_IDLE_MINUTES`, 0 to turn it off), Poki closes the connection. The next call reconnects by itself and can take a few seconds longer; no `reconnect_device` is needed.
 - **Reconnect wireless tunnel.** With `RemotePairing`, call `reconnect_device`. It resolves `.local` Bonjour names again while keeping an existing working tunnel if replacement fails. If a detached `poki-native --remote-server` helper is wedged across daemon restarts (`Remote operation timed out`), call `disconnect_device` before reconnecting.
 - **Return a `remote-devices.json` phone to USB (with user confirmation).** When an iPhone is listed in `POKI_MCP_STATE_DIR/remote-devices.json`, `poki-mcp` keeps using `RemotePairing` and ignores a newly attached USB cable. Call `disconnect_device`, then ask the user for confirmation (or tell them how to do it themselves) before removing only that device's entry from `remote-devices.json` (keep `remote/<UDID>/pairing.plist` private and intact) and restarting the service.
 

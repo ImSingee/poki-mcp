@@ -545,7 +545,7 @@ test('a stream paused for inactivity offers Resume', { skip, timeout: 60000 }, a
   const h = await open(t, { settings: { rtc: false, codecs: (await ffmpegAvailable()) ? ['jpeg'] : undefined } });
   await h.mount(showResult);
   await until(() => painted(h.frame()));
-  for (const viewer of h.poki.screens.viewers.values()) viewer.close({ reason: 'idle', message: 'The screen was paused after 20 minutes without activity.' });
+  for (const viewer of h.poki.screens.viewers.values()) viewer.close({ reason: 'idle', message: 'The screen was paused after 5 minutes without activity.' });
   await until(async () => (await h.view.locator('#notice').textContent()).includes('paused'));
   await delay(1000);
   assert.equal(h.poki.count('screen_open'), 1);

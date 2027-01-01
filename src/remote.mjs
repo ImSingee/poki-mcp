@@ -66,7 +66,8 @@ async function remoteBuildStamp(path, configPath) {
   nativeDigest ??= readFile(pokiNative).then(bytes => createHash('sha256').update(bytes).digest('hex'))
     .catch(error => { nativeDigest = undefined; throw error; });
   const configDigest = configPath ? await readFile(configPath).then(bytes => createHash('sha256').update(bytes).digest('hex'), () => 'unreadable') : 'untracked';
-  return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}:${configDigest}`;
+  // The helper reads its idle limit when it starts, so one started with another limit is replaced.
+  return `${socket.dev}:${socket.ino}:${socket.birthtimeNs}:${await nativeDigest}:${configDigest}:${process.env.POKI_DEVICE_IDLE_MINUTES ?? ''}`;
 }
 
 export async function recordRemoteBuild(path, configPath) {

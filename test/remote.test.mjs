@@ -122,7 +122,7 @@ server.listen(process.argv[4], () => console.log(JSON.stringify({ready:true})));
 });
 
 
-for (const change of ['updated binary', 'legacy helper without a build stamp']) {
+for (const change of ['updated binary', 'legacy helper without a build stamp', 'another idle limit']) {
   test(`a detached RemotePairing helper is replaced before use: ${change}`, async t => {
     const f = await fixture(t, { beforeStart: async dir => {
       await mkdir(join(dir, 'state'));
@@ -138,6 +138,7 @@ for (const change of ['updated binary', 'legacy helper without a build stamp']) 
     await f.a.close();
     await f.daemon.stop();
     if (change === 'updated binary') await writeFile(join(f.dir, 'build/poki-native'), pairingNative + '\n// Updated build\n');
+    else if (change === 'another idle limit') f.env.POKI_DEVICE_IDLE_MINUTES = '30';
     else await rm(old.args[1] + '.build', { force: true });
     await f.startDaemon();
     const client = await f.connect();

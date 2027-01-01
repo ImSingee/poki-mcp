@@ -17,7 +17,8 @@ The daemon reads its settings from its own environment. A daemon started automat
 | `POKI_SCREEN_H264_BITRATE` | Starting bitrate of the H.264 transcoding for the screen view, in bit/s (default 1500000, 300000 to 4000000). |
 | `POKI_SCREEN_RTC=0` | Never use WebRTC for the screen view; it streams over tool calls only. |
 | `POKI_SCREEN_JPEG_FPS` | Most JPEG pictures a second a screen view reads over tool calls (default 10; 0 for no limit). The newest picture always goes, so a still screen's last picture is shown. |
-| `POKI_SCREEN_IDLE_MINUTES` | Minutes with no input in the screen panel and no tool call on its iPhone before its stream is paused (the panel offers Resume). Default 20; 0 never pauses. |
+| `POKI_SCREEN_IDLE_MINUTES` | Minutes with no input in the screen panel and no tool call on its iPhone before its stream is paused (the panel offers Resume). Default 5; 0 never pauses. |
+| `POKI_DEVICE_IDLE_MINUTES` | Minutes a wireless (RemotePairing) iPhone stays connected with no request to it and no live screen stream before Poki disconnects it. The pairing stays and the next tool call connects again. Default 10; 0 never disconnects. See [idle disconnect](remote-iphone.md#idle-disconnect). |
 | `POKI_STUN_URL` | STUN server(s) for the screen view's WebRTC, comma-separated. Default Google's `stun:stun.l.google.com:19302`, which then learns this computer's public address; empty for host candidates only, with no STUN server contacted. |
 | `POKI_RTC_ADDRESSES` | One IPv4 and/or one IPv6 address (comma-separated) the screen view's WebRTC binds to and lists; by default every interface's address is listed. |
 | `POKI_TURN_URL`, `POKI_TURN_SECRET`, `POKI_TURN_TTL_SECONDS` | A TURN server for the screen view's WebRTC (comma-separated `turn:`/`turns:` URLs) and its shared secret (coturn's `use-auth-secret`, required with a TURN URL). A view gets credentials derived from it that expire after `POKI_TURN_TTL_SECONDS` (default 3600). |
