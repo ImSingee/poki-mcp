@@ -51,7 +51,9 @@ export class Coordination {
   lastActive(id) { const calls = this.deviceCalls.get(id); return calls?.running ? performance.now() : calls?.endedAt; }
   // When the latest tool call on the device started.
   lastStarted(id) { return this.deviceCalls.get(id)?.startedAt; }
-  observeFrame(id, data) { const previous = this.scenes.get(id); if (previous && !previous.equals(data)) this.changed(id); this.scenes.set(id, data); }
+  // same: the caller compared it with the last scene and found the same screen (video pictures differ in
+  // bytes): that scene stays the one later pictures are compared with.
+  observeFrame(id, data, same = false) { const previous = this.scenes.get(id); if (previous && same) return; if (previous && !previous.equals(data)) this.changed(id); this.scenes.set(id, data); }
   // The leases this session holds, one per device.
   owned(session) { return [...this.leases.values()].filter(lease => lease.owner === session); }
   status(id, session) {
