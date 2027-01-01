@@ -299,40 +299,77 @@ test('bin/setup on Linux notes a missing usbmuxd or tesseract without failing on
   assert.match(setup.stderr, /Note: tesseract is not installed\. Without it OCR is unavailable/);
 });
 
-// bin/setup and the preview workflow share bin/build-idevice. Stub git and cargo stand in for the
-// clone and the build, so the revision and clean-tree checks run on any host without the network.
+// bin/setup and the preview workflow share bin/build-idevice. A local repository and a stub cargo stand in for the
+// upstream and the build, so the revision and clean-tree checks run on any host without the network.
 test('bin/build-idevice builds only an unmodified checkout of the pinned idevice revision', { timeout: 20000 }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'poki-build-idevice-'));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'poki-build-idevice-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const script = await readFile(join(root, 'bin/build-idevice'), 'utf8');
-  const revision = script.match(/^revision=([0-9a-f]{40})$/m)[1];
+  const git = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  // A small repository stands in for the pinned upstream; cargo is a stub.
+  const upstream = join(dir, 'upstream');
+  git('init', '-q', upstream);
+  const commit = async text => { await writeFile(join(upstream, 'lib.rs'), text); git('-C', upstream, 'add', '.'); git('-C', upstream, 'commit', '-qm', 'x'); return git('-C', upstream, 'rev-parse', 'HEAD'); };
+  const pinned = await commit('serial: shared\n');
+  const moved = await commit('moved on\n');
+  const original = await readFile(join(root, 'bin/build-idevice'), 'utf8');
+  assert.match(original, /^revision=[0-9a-f]{40}$/m);
+  assert.ok(original.includes('git clone https://github.com/jkcoxson/idevice.git '));
+  const script = original.replace(/^revision=.*$/m, `revision=${pinned}`).replace('https://github.com/jkcoxson/idevice.git', upstream);
   const stubs = join(dir, 'stubs');
   await mkdir(stubs);
-  await writeFile(join(stubs, 'git'), '#!/bin/sh\necho "git $*" >> "$LOG"\ncase "$1" in\n  clone) mkdir -p "$3/.git" ;;\n  -C) case "$3" in rev-parse) echo "$FAKE_REV" ;; status) printf "%s" "$FAKE_STATUS" ;; esac ;;\nesac\n', { mode: 0o755 });
   await writeFile(join(stubs, 'cargo'), '#!/bin/sh\necho "cargo $(pwd -P) $*" >> "$LOG"\n', { mode: 0o755 });
-  const run = async (name, fake) => {
-    const project = join(dir, name);
-    await mkdir(join(project, 'bin'), { recursive: true });
-    await writeFile(join(project, 'bin/build-idevice'), script, { mode: 0o755 });
-    const log = join(project, 'log');
+  const project = join(dir, 'project'), idevice = join(project, '.deps/idevice'), source = join(idevice, 'lib.rs');
+  await mkdir(join(project, 'bin'), { recursive: true });
+  await mkdir(join(project, 'native/patches'), { recursive: true });
+  await writeFile(join(project, 'bin/build-idevice'), script, { mode: 0o755 });
+  const patchTo = text => writeFile(join(project, 'native/patches/idevice-host-identity.patch'), `Why.\n\ndiff --git a/lib.rs b/lib.rs\n--- a/lib.rs\n+++ b/lib.rs\n@@ -1 +1 @@\n-serial: shared\n+${text}\n`);
+  const run = async (...args) => {
+    const log = join(dir, 'log');
     await writeFile(log, '');
-    const result = spawnSync(join(project, 'bin/build-idevice'), { env: { PATH: `${stubs}:/usr/bin:/bin`, LOG: log, ...fake }, encoding: 'utf8' });
-    return { ...result, log: await readFile(log, 'utf8'), idevice: join(await realpath(project), '.deps/idevice') };
+    const result = spawnSync(join(project, 'bin/build-idevice'), args, { env: { ...process.env, PATH: `${stubs}:${process.env.PATH}`, LOG: log }, encoding: 'utf8' });
+    return { ...result, log: await readFile(log, 'utf8') };
   };
+  const built = `cargo ${idevice} build --locked --release -p idevice-tools --bin idevice-tools --bin idevice_id -j 4\n`;
 
-  const clean = await run('clean', { FAKE_REV: revision, FAKE_STATUS: '' });
-  assert.equal(clean.status, 0, clean.stderr);
-  assert.match(clean.log, /^git clone https:\/\/github\.com\/jkcoxson\/idevice\.git .*\/clean\/\.deps\/idevice$/m);
-  assert.match(clean.log, new RegExp(`^git -C .*/clean/\\.deps/idevice checkout --detach ${revision}$`, 'm'));
-  assert.ok(clean.log.includes(`cargo ${clean.idevice} build --locked --release -p idevice-tools --bin idevice-tools --bin idevice_id -j 4\n`), clean.log);
+  await patchTo('serial: own');
+  // A new checkout, then the patched one it left.
+  for (let round = 0; round < 2; round++) {
+    const result = await run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.log, built);
+    assert.equal(git('-C', idevice, 'rev-parse', 'HEAD'), pinned);
+    assert.equal(await readFile(source, 'utf8'), 'serial: own\n');
+  }
+  // A checkout from before the patch existed.
+  git('-C', idevice, 'checkout', '-q', '--', '.');
+  await rm(join(project, '.deps/idevice-applied.patch'));
+  assert.equal((await run()).status, 0);
+  assert.equal(await readFile(source, 'utf8'), 'serial: own\n');
+  // A later Poki with another patch replaces the one it applied.
+  await patchTo('serial: newer');
+  const sourceOnly = await run('--source-only');
+  assert.equal(sourceOnly.status, 0, sourceOnly.stderr);
+  assert.equal(sourceOnly.log, '');
+  assert.equal(await readFile(source, 'utf8'), 'serial: newer\n');
 
-  const moved = await run('moved', { FAKE_REV: '0'.repeat(40), FAKE_STATUS: '' });
-  assert.equal(moved.status, 1);
-  assert.match(moved.stderr, /not the required revision; it was left unchanged/);
-  assert.doesNotMatch(moved.log, /^cargo /m);
-
-  const dirty = await run('dirty', { FAKE_REV: revision, FAKE_STATUS: ' M idevice/src/lib.rs' });
-  assert.equal(dirty.status, 1);
-  assert.match(dirty.stderr, /has local changes; it was left unchanged/);
-  assert.doesNotMatch(dirty.log, /^cargo /m);
+  const refused = async message => {
+    const before = await readFile(source, 'utf8');
+    const result = await run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.equal(result.log, '');
+    assert.equal(await readFile(source, 'utf8'), before);
+  };
+  await writeFile(source, 'serial: edited by hand\n');
+  await refused(/has local changes; it was left unchanged/);
+  await writeFile(source, 'serial: newer\n');
+  await writeFile(join(idevice, 'extra.rs'), '');
+  await refused(/has local changes; it was left unchanged/);
+  await rm(join(idevice, 'extra.rs'));
+  git('-C', idevice, 'checkout', '-q', '-f', moved);
+  await refused(/not the required revision; it was left unchanged/);
 });
