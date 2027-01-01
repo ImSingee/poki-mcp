@@ -172,6 +172,14 @@ test('the black border around the screen in the video is cut off, so points do n
   const { data, info } = await sharp(shot.png).raw().toBuffer({ resolveWithObject: true });
   assert.deepEqual([info.width, info.height], [screen.width, screen.height]);
   assert.equal(data.at(-1), 255, 'the corner of the screen is not the corner of the picture');
+  // Bright content at the edge bleeds into the border when it is compressed (seen on a scrolling list).
+  const clean = p.shots.decode;
+  p.shots.decode = async () => { const picture = await clean(); for (let y = 0; y < screen.height; y += 3) picture.pixels.fill(120, (y * video.width + screen.width) * 3, (y * video.width + screen.width + 2) * 3); return picture; };
+  assert.ok((await p.shots.capture(target.id, { measure })).png, 'bleeding at the edge sent the screenshot to the service');
+  const bled = phone();
+  bled.shots.decode = p.shots.decode;
+  t.after(() => bled.screens.closeAll());
+  await bled.shots.start(target, { measure });
   // A border with a picture in it is no border: the two do not line up.
   bright.border = 200;
   const other = phone();

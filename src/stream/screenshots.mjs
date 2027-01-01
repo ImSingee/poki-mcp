@@ -19,7 +19,8 @@ export const RETRY_AFTER_MS = 30_000;
 const DECODE_TIMEOUT_MS = 10_000;
 // An iPhone's video can be larger than its screen: the picture is at the top left and the encoder fills
 // the rest with black (measured: a 1320 x 2868 screen in a 1328 x 2896 video). Scaled as a whole it would
-// move every point, so that border is cut off. At most this many pixels, no brighter than this.
+// move every point, so that border is cut off. At most this many pixels, and on average no brighter than
+// this in its outer half: compression lets bright edges of the picture bleed into the inner one.
 const MAX_BORDER = 64, BORDER_BRIGHTNESS = 24;
 // A video of another scale may differ from the screen's proportions by this many pixels of rounding.
 const ROUNDING = 2;
@@ -90,7 +91,8 @@ export class StreamScreenshots {
       const picture = await this.picture(key);
       mode.size = await measure();
       mode.landscape = mode.size.width > mode.size.height;
-      if (!this.shown(mode, picture)) throw new Error(`The screen video is ${picture.width} × ${picture.height} pixels, which does not match the screen's ${mode.size.width} × ${mode.size.height} points.`);
+      mode.part = this.shown(mode, picture);
+      if (!mode.part) throw new Error(`The screen video is ${picture.width} × ${picture.height} pixels, which does not match the screen's ${mode.size.width} × ${mode.size.height} points.`);
       mode.shape = `${picture.width}x${picture.height}`;
       signal?.throwIfAborted();
       if (viewer.closed) throw new Error(viewer.ended?.message ?? 'The screen stream ended.');
@@ -135,10 +137,12 @@ export class StreamScreenshots {
     const screen = turned ? { width: h, height: w } : { width: w, height: h };
     const right = width - screen.width, below = height - screen.height;
     if (right >= 0 && below >= 0 && right <= MAX_BORDER && below <= MAX_BORDER) {
-      for (let y = 0; y < height; y++) {
-        for (let at = (y * width + (y < screen.height ? screen.width : 0)) * 3, end = (y + 1) * width * 3; at < end; at++) if (pixels[at] > BORDER_BRIGHTNESS) return undefined;
-      }
-      return screen;
+      const dark = (left, top) => {
+        let sum = 0, count = 0;
+        for (let y = top; y < height; y++) for (let at = (y * width + left) * 3, end = (y + 1) * width * 3; at < end; at++) { sum += pixels[at]; count++; }
+        return !count || sum / count <= BORDER_BRIGHTNESS;
+      };
+      return dark(width - Math.ceil(right / 2), 0) && dark(0, height - Math.ceil(below / 2)) ? screen : undefined;
     }
     return Math.abs(width * screen.height / screen.width - height) <= ROUNDING ? { width, height } : undefined;
   }
@@ -173,7 +177,8 @@ export class StreamScreenshots {
       const size = await measure();
       const sideways = (size.width > size.height) !== (picture.width > picture.height);
       mode.size = size; mode.landscape = size.width > size.height;
-      if (!sideways && this.shown(mode, picture)) mode.shape = shape;
+      const part = sideways ? undefined : this.shown(mode, picture);
+      if (part) { mode.shape = shape; mode.part = part; }
       return { fallback: 'The screen video changed size, so the screen was measured again.', frame: size };
     }
     const landscape = picture.width > picture.height;
@@ -184,9 +189,7 @@ export class StreamScreenshots {
       return { fallback: 'The screen is rotated and its video is not.', frame: size };
     }
     const long = Math.max(mode.size.width, mode.size.height), short = Math.min(mode.size.width, mode.size.height);
-    const part = this.shown(mode, picture);
-    if (!part) return { fallback: 'The screen video does not line up with the screen.' };
-    const png = await sharp(picture.pixels, { raw: { width: picture.width, height: picture.height, channels: 3 } }).extract({ left: 0, top: 0, ...part }).png({ compressionLevel: 3 }).toBuffer();
+    const png = await sharp(picture.pixels, { raw: { width: picture.width, height: picture.height, channels: 3 } }).extract({ left: 0, top: 0, ...mode.part }).png({ compressionLevel: 3 }).toBuffer();
     return { png, width: landscape ? long : short, height: landscape ? short : long };
   }
 }
