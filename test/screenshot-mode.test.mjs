@@ -145,6 +145,21 @@ test('a rotated screen whose video is not rotated is measured through the screen
   assert.ok((await p.shots.capture(target.id, { measure })).png, 'turned back, the video is used again');
 });
 
+test('turned on while the app is landscape and its video is not, the first screenshot already has the screen\'s shape', { timeout: 20000 }, async t => {
+  const p = phone(), landscape = { width: 130, height: 60 };
+  t.after(() => p.screens.closeAll());
+  await p.shots.start(target, { measure: async () => landscape });
+  assert.deepEqual((await p.shots.capture(target.id, { measure: async () => landscape })).frame, landscape);
+});
+
+test('a key frame that arrives before the helper confirms the request is taken', { timeout: 20000 }, async t => {
+  const p = phone(), { keyframe } = p.native;
+  p.screens.deps.keyframe = async target => { p.send(); await delay(30); return keyframe(target); };
+  t.after(() => p.screens.closeAll());
+  await p.shots.start(target, { measure });
+  assert.equal(p.native.keyframes.length, 1, 'the answer was missed and asked for again');
+});
+
 test('the same screen encoded twice compares equal, and a small change does not', async () => {
   const base = sharp({ create: { width: 120, height: 200, channels: 3, background: '#ffffff' } });
   const png = await base.png().toBuffer();

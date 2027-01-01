@@ -85,6 +85,7 @@ export class StreamScreenshots {
       if (key.reset) throw new Error('This iPhone did not answer a key frame request, so a current picture cannot be told from an old one.');
       const picture = await this.picture(key);
       mode.size = await measure();
+      mode.landscape = mode.size.width > mode.size.height;
       if (!this.fits(mode, picture)) throw new Error(`The screen video is ${picture.width} × ${picture.height} pixels, which does not match the screen's ${mode.size.width} × ${mode.size.height} points.`);
       mode.shape = `${picture.width}x${picture.height}`;
       signal?.throwIfAborted();

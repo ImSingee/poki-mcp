@@ -375,6 +375,8 @@ class ScreenHub {
     let taken;
     for (;;) {
       check();
+      // Taken before the request: its answer comes on another socket and can overtake the helper's reply.
+      const seq = this.localSeq;
       let reply;
       const request = this.sendKeyframe().then(value => { reply = value; }, error => { reply = { error }; });
       let timer;
@@ -383,11 +385,12 @@ class ScreenHub {
       check();
       if (reply?.error) throw reply.error;
       taken ??= now();
-      const seq = this.localSeq, until = Math.min(now() + KEYFRAME_ANSWER_MS, taken + FRESH_ANSWER_MS);
+      const until = Math.min(now() + KEYFRAME_ANSWER_MS, taken + FRESH_ANSWER_MS);
       while (now() < until && !this.stopped) {
-        await this.nextKey(until - now());
         if (this.key?.seq > seq) return this.key;
+        await this.nextKey(until - now());
       }
+      if (this.key?.seq > seq) return this.key;
       check();
       if (now() - taken >= FRESH_ANSWER_MS) throw new Error('The iPhone did not send a current picture of its screen in time.');
     }
